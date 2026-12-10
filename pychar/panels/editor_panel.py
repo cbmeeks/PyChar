@@ -13,6 +13,9 @@ The Image menu (image_menu.py) puts a reference image under the grid to trace (r
 Image; middle drag and Ctrl+wheel move / zoom it at any time.  The Coloring menu (color_menu.py) picks where the char
 color comes from: Per Project, Per Tile or Per Char.
 
+The toolbar's Char Editor / Animation Set buttons switch the workspace.  In the Animation Set workspace only the
+toolbar is drawn here (its char buttons grayed out); the animation editor (anim_panel.py) takes the space below.
+
 Left of the grid: the drawing tools (grouped under dividers: pens and the airbrush, line, rectangles, circles, fill,
 PETSCII; clicking the selected airbrush again opens a side window with its spray size slider, 4 x 4 to 24 x 24),
 then the edit column (transform.py): scroll (wrapping), flip, rotate, mirror and tuck.  In the Tile Set view they act
@@ -135,14 +138,16 @@ class EditorPanel(Panel):
         self.buttons = [Button("Hi-res", "hires"), Button("Multicolor", "multi"),
                         Button("Zoom -", "zoom_out"), Button("Zoom +", "zoom_in"),
                         Button("Coloring", "coloring", menu=True), Button("Grid", "grid"),
-                        Button("Image", "image", menu=True), Button("Clear", "clear")]
+                        Button("Image", "image", menu=True), Button("Clear", "clear"),
+                        Button("Char Editor", "ws_char"), Button("Animation Set", "ws_anim")]
         self.color_button = self.buttons[4]
         self.color_menu = ColorMenu(self)
         self.image_button = self.buttons[6]
         self.image_menu = ImageMenu(self)
         self.panning: tuple[int, int] | None = None   # the reference image being dragged: the last mouse position
         self.work = pygame.Rect(0, 0, 0, 0)     # the area right of the tools and below the toolbar
-        self.group_starts = (2, 4)              # mode | zoom | the rest
+        self.group_starts = (2, 4, 8)           # mode | zoom | the rest | the workspace buttons (centered in the
+                                                # room left on their row)
         self.separators: list[tuple[int, int]] = []
 
     @property
@@ -469,6 +474,8 @@ class EditorPanel(Panel):
                 app.set_tool("air")
                 self.open_fold = "air"
             self.layout_strip()
+        elif action in ("ws_char", "ws_anim"):
+            app.set_workspace("anim" if action == "ws_anim" else "char")
         elif action == "petscii":
             if self.open_fold == "petscii":
                 self.open_fold = None
@@ -611,7 +618,8 @@ class EditorPanel(Panel):
         tiles = app.view == "tiles"
         empty = self.no_tiles
         lay = self.lay
-        if self.stroke is not None and app.tool == "air" and not empty:
+        anim = app.workspace == "anim"
+        if self.stroke is not None and app.tool == "air" and not empty and not anim:
             self.spray(lay)
 
         # toolbar: title and buttons, wrapping under the title when the panel is narrow
@@ -620,8 +628,10 @@ class EditorPanel(Panel):
         self.separators = []
         bottom = app.flow_buttons(self.buttons, x, r.y + 13, r.right - 12, w=60, h=30, wrap_x=r.x + 14,
                                   groups=self.group_starts, group_gap=self.GROUP_GAP, separators=self.separators)
+        self.center_workspace_buttons(r.right - 12)
         self.tool_h = max(self.TOOL_H, bottom - r.y + 12)
-        self.fit(lay)
+        if not anim:
+            self.fit(lay)
         tb = pygame.Rect(r.x, r.y, r.w, self.tool_h - 8)
         pygame.draw.rect(scr, PANEL, tb)
         app.text(title, (r.x + 14, r.y + 6), ACCENT, app.big)
@@ -629,21 +639,29 @@ class EditorPanel(Panel):
         self.image_button.open = self.menu_open(self.image_menu)
         mc = app.char_view.multicolor
         for b in self.buttons:
-            active = ((b.action == "hires" and not mc and not empty) or (b.action == "multi" and mc and not empty)
+            if b.action.startswith("ws_"):
+                b.enabled = True
+                app.draw_button(b, b.action == ("ws_anim" if anim else "ws_char"))
+                continue
+            active = not anim and (
+                     (b.action == "hires" and not mc and not empty) or (b.action == "multi" and mc and not empty)
                       or (b.action == "grid" and self.grid)
                       or (b.action == "coloring" and self.menu_open(self.color_menu))
                       or (b.action == "image" and (app.ref.shown or self.menu_open(self.image_menu))))
-            b.enabled = not ((b.action == "zoom_in" and self.zoom >= self.max_zoom)
+            b.enabled = not (anim or (b.action == "zoom_in" and self.zoom >= self.max_zoom)
                              or (b.action == "zoom_out" and self.zoom <= self.MIN_ZOOM)
                              or (empty and b.action in ("hires", "multi", "clear", "zoom_in", "zoom_out")))
             app.draw_button(b, active)
         for sx, sy in self.separators:
             pygame.draw.line(scr, GRID_LINE, (sx, sy + 3), (sx, sy + 26))
         zr = next(b.rect for b in self.buttons if b.action == "zoom_in")
-        if not empty:
+        if not empty and not anim:
             app.text(f"{self.zoom}x", (zr.x + 4, zr.bottom + 1), DIM, app.small)
         cr = self.color_button.rect
         app.text(COLORING_NAMES[app.set.coloring], (cr.x + 4, cr.bottom + 1), DIM, app.small)
+        if anim:
+            self.hint = ""
+            return                                  # the animation editor draws below the toolbar
 
         # the two tool columns on the left (the grid's zoom never moves them)
         strip = pygame.Rect(r.x, r.y + self.tool_h, self.strip_w, r.h - self.tool_h)
@@ -766,6 +784,20 @@ class EditorPanel(Panel):
         else:
             self.hint = f"zoom {z}x (largest {self.max_zoom}x)"
 
+    def center_workspace_buttons(self, right_edge: int) -> None:
+        """Char Editor / Animation Set: centered between the separator after Clear and right_edge, when they share
+        Clear's row (when the toolbar wraps they stay where flow_buttons put them)."""
+        clear = next(b for b in self.buttons if b.action == "clear")
+        ws = [b for b in self.buttons if b.action.startswith("ws_")]
+        if ws[0].rect.y != clear.rect.y:
+            return
+        sep_x = next((sx for sx, sy in self.separators if sy == clear.rect.y and sx > clear.rect.right), None)
+        left = (sep_x if sep_x is not None else clear.rect.right) + 6
+        width = ws[-1].rect.right - ws[0].rect.x
+        shift = max(0, left + (right_edge - left - width) // 2 - ws[0].rect.x)
+        for b in ws:
+            b.rect.x += shift
+
     def slot_rect(self, lay: Layout, k: int) -> pygame.Rect:
         """Where slot k of the layout is on screen."""
         z, cv = self.zoom, self.canvas
@@ -829,10 +861,13 @@ class EditorPanel(Panel):
         return lay
 
     def click(self, pos, button: int) -> None:
-        for b in self.tool_buttons + self.buttons:
+        anim = self.app.workspace == "anim"
+        for b in ([] if anim else self.tool_buttons) + self.buttons:
             if button == 1 and b.enabled and b.rect.collidepoint(pos):
                 self.do(b.action)
                 return
+        if anim:
+            return
         if self.fold_rect.collidepoint(pos):                    # the open folded group: never paints beneath
             if self.open_fold == "air" and button == 1:
                 self.air_drag = True
@@ -975,6 +1010,8 @@ class EditorPanel(Panel):
 
     def wheel(self, pos, d: int) -> None:
         app = self.app
+        if app.workspace == "anim":
+            return
         if self.open_fold == "air" and self.fold_rect.collidepoint(pos):
             self.set_air(self.air_w + d)
             return

@@ -77,7 +77,7 @@ class TileView:
         self.panel.hint = ""
         if not n:
             for k, line in enumerate(("No tiles yet: Add creates one.", "A tile is a grid of chars; many tiles",
-                                      "can share a char.  Tiles are only", "saved when there are any.")):
+                                      "can share a char.")):
                 app.text(line, (r.x + 14, clip.y + 14 + k * 20), TEXT if k == 0 else DIM, None if k == 0 else app.small)
             return
         z = self.icon_zoom(r)

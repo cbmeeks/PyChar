@@ -67,9 +67,28 @@ either set: *Upper case / graphics* (the power-on set) or *Lower case*.
 The glyphs are read from VICE's C64 character ROM (`chargen-901225-01.bin` in VICE's `C64` data folder); PyChar does
 not include the ROM. `PYCHAR_CHARGEN=/path/to/chargen` uses another copy.
 
+## Animation Set
+
+The **Char Editor** / **Animation Set** buttons in the editor's toolbar switch the center of the window. The
+Animation Set has two tabs, **Char Animations** and **Tile Animations**, which follow the right panel's Char Set /
+Tile Set tab. An animation is a named chain of frames:
+
+- **New**, **Rename**, **Delete** manage the animations of the tab.
+- **Add Frame** adds the chars selected in the right panel (or the current tile) after the selected frame, then
+  selects the next char / tile, so pressing it again adds that one. **Remove Frame** takes the selected frame out.
+- **Play**, **Pause**, **Stop** (Space plays or pauses, Esc stops). **NTSC 60** / **PAL 50** sets the clock and the
+  **Timer** (0-99) slows it down; **Ping-Pong** plays forwards then backwards. These are one setting for the whole
+  set and are not undone; frames and animations are.
+- **Export...** writes the animation as an animated GIF (4x size, at the speed shown); **Export All...** writes one
+  GIF per animation into a folder.
+
+Inserting or deleting chars and tiles keeps every animation showing the same pictures. Deleting a char or tile an
+animation shows asks first, then removes those frames.
+
 ## Self tests
 
     python3 -m pychar.model --selftest
     python3 -m pychar.transform --selftest
     python3 -m pychar.palette --selftest
     python3 -m pychar.petscii --selftest
+    python3 -m pychar.gif --selftest

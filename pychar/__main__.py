@@ -17,6 +17,7 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/color_panel     left:   the 16 colors, the pens, Color Swaps, the palette chooser
   panels/editor_panel    center: the Char Editor (the magnified char or tile), its toolbar and tool columns
   panels/color_menu      the toolbar's Coloring menu: Per Project / Per Tile / Per Char
+  panels/anim_panel      center, in place of the grid: the Animation Set (char and tile animations; gif.py: export)
   panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
                          Below both tabs: the Preview (4x)
@@ -54,14 +55,20 @@ Tile Set tab: Add (from W x H selected chars, else blank unused chars), Insert, 
        using one of them changes too.  In the editor a click makes the char under it current (Ctrl+click: only
        that, no drawing).
 Toolbar: Hi-res / Multicolor, Zoom, Coloring menu, Grid, Image menu (reference image to trace; Space Move Image,
-       middle drag / Ctrl+wheel move and zoom it), Clear
+       middle drag / Ctrl+wheel move and zoom it), Clear;  Char Editor / Animation Set switch the center
+Animation Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
+       Rename, Delete an animation; Add Frame adds the chars selected in the right panel (or the current tile)
+       after the selected frame and moves on to the next; Remove Frame.  Play / Pause / Stop (Space plays or
+       pauses, Esc stops), NTSC 60 / PAL 50, Timer (0-99 slows the clock), Ping-Pong.  Export... writes the
+       animation as a GIF (4x size), Export All... one GIF per animation into a folder.  Inserting or deleting
+       chars / tiles keeps the animations showing the same pictures (deleting one that is shown asks first).
        Ctrl+N new   Ctrl+Z undo   Ctrl+Y / Ctrl+Shift+Z redo   Ctrl+Q exit (asks first when there are unsaved
        changes)
 Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.
 
 Self tests:  python3 -m pychar.model --selftest    python3 -m pychar.transform --selftest
-             python3 -m pychar.petscii --selftest
+             python3 -m pychar.petscii --selftest      python3 -m pychar.gif --selftest
 """
 from __future__ import annotations
 
