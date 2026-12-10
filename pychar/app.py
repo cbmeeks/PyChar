@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pygame
 
-from . import constants, filedialog, palette
+from . import constants, filedialog, palette, petscii
 from .appicon import make_icon
 from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DIM, GRID_LINE,
                         MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
@@ -58,6 +58,8 @@ class App:
                                             # that the colors and the mode buttons act on)
         self.view = "chars"                 # the right panel's tab: "chars" (Char Set) or "tiles" (Tile Set)
         self.tile = 0                       # the current tile (when there are any)
+        self.tile_slot = 0                  # the cell of the current tile the current char was picked in (a char
+                                            # can fill several cells): where PETSCII's Insert and advance goes on
         self.popup: dict | None = None      # a dropdown over everything: rect, draw(), click(pos)
         self.selected: set[int] = {0}       # the chars selected in the set (always holds cur)
         self.anchor = 0                     # where a Shift+click range starts
@@ -188,8 +190,7 @@ class App:
             return
         self.tile = max(0, min(len(self.set.tiles) - 1, t))
         chars = self.set.tiles[self.tile].chars
-        if self.cur not in chars:
-            self.focus(chars[0])
+        self.focus(self.cur if self.cur in chars else chars[0])
         self.char_panel.tiles.show(self.tile)
         self.status = f"Tile {self.tile} ({self.set.tile_w}x{self.set.tile_h}): chars " + ", ".join(
             map(str, chars[:12])) + (", ..." if len(chars) > 12 else "")
@@ -199,6 +200,9 @@ class App:
         if 0 <= i < len(self.set.chars):
             self.cur = i
             self.selected, self.anchor = {i}, i
+            if self.set.tiles:                      # its first cell in the tile (the editor's click says which)
+                chars = self.set.tiles[self.tile].chars
+                self.tile_slot = chars.index(i) if i in chars else 0
 
     def select(self, i: int) -> None:
         self.cur = max(0, min(len(self.set.chars) - 1, i))
@@ -618,6 +622,43 @@ class App:
             return
         self.mark()
         self.status = f"{what}: {'multicolor (4 x 8, fat pixels)' if multicolor else 'hi-res (8 x 8)'}"
+
+    def stamp_petscii(self, set_index: int, code: int, advance: bool = False) -> None:
+        """The PETSCII window: glyph `code` of set `set_index` replaces the current char, as hi-res (a multicolor
+        char is switched to hi-res, keeping its color; under Per Project / Per Tile coloring every char / the tile
+        with it).  advance: then go on to the next char (Insert and advance).  One undo step per stamp."""
+        if self.editor.no_tiles:
+            self.status = "No tiles yet: Add in the Tile Set panel creates one"
+            return
+        i = self.cur
+        self.char.data[:] = petscii.glyph(set_index, code)
+        switched = self.change_char_color(lambda old: old & 7, i) if self.char_view.multicolor else None
+        self.mark()
+        self.status = (f"Char {i}: PETSCII ${code:02X} stamped" + (f" ({switched} switched to hi-res)" if switched
+                                                                    else ""))
+        if advance:
+            self.advance_cell()
+
+    def advance_cell(self) -> None:
+        """Insert and advance: the next char (Char Set), or the next cell of the current tile (Tile Set)."""
+        done = self.status
+        if self.view == "tiles":
+            chars = self.set.tiles[self.tile].chars
+            k = self.tile_slot if 0 <= self.tile_slot < len(chars) and chars[self.tile_slot] == self.cur \
+                else chars.index(self.cur)
+            if k + 1 >= len(chars):
+                self.status = f"{done};  that was the tile's last cell"
+                return
+            self.focus(chars[k + 1])
+            self.tile_slot = k + 1
+            self.status = f"{done};  next: cell {k + 1} of tile {self.tile} (char {self.cur})"
+            return
+        if self.cur + 1 >= len(self.set.chars):
+            self.status = f"{done};  that was the last char"
+            return
+        self.select(self.cur + 1)
+        self.char_panel.show(self.cur)
+        self.status = f"{done};  next: char {self.cur}"
 
     def make_multicolor(self, char: int, pen: int) -> None:
         """A multicolor pen used on hi-res char `char`: switch it to multicolor (under Per Project / Per Tile

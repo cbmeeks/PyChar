@@ -54,8 +54,22 @@ Each method keeps its own colors, so switching back and forth loses nothing.
   asks first).
 - Tiles are only saved when there are any.
 
+## PETSCII
+
+The **PETSCII** button, under Fill in the drawing tools, opens a window of the C64's own characters. A toggle picks
+either set: *Upper case / graphics* (the power-on set) or *Lower case*.
+
+- Clicking a character stamps it into the current char. The glyph is drawn in the char color, and a multicolor char
+  is switched to hi-res (it keeps its color). Each stamp is one undo step.
+- **Insert and advance...** (unchecked by default): after each stamp the next char is selected, so a range of font
+  chars can be filled one click at a time. In the Tile Set view it moves to the next cell of the tile.
+
+The glyphs are read from VICE's C64 character ROM (`chargen-901225-01.bin` in VICE's `C64` data folder); PyChar does
+not include the ROM. `PYCHAR_CHARGEN=/path/to/chargen` uses another copy.
+
 ## Self tests
 
     python3 -m pychar.model --selftest
     python3 -m pychar.transform --selftest
     python3 -m pychar.palette --selftest
+    python3 -m pychar.petscii --selftest

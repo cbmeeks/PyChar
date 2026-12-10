@@ -10,6 +10,7 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   app.py                 window, top bar, status bar, event dispatch, modals, undo, char and tile operations
   model.py               Char / Tile / CharSet (VIC-II char data), coloring methods, rendering
   appicon.py             the icon, drawn in code;  install_desktop.py: the desktop launcher
+  petscii.py             PETSCII glyphs, read from VICE's C64 character ROM
   palette.py             VICE's internal NTSC palette (a port of VICE's color code), VICE .vpl files
   transform.py           scroll / flip / rotate / mirror / tuck for the edit column
   reference.py           the reference image under the editor's grid (panels/image_menu: its menu)
@@ -42,6 +43,9 @@ Keys:  1-4 pick pen (background, char color, multicolor 1, multicolor 2)   M hi-
        Shift+C filled circle (shapes: drag from corner to corner, Shift keeps them square / round, Esc cancels)
        A airbrush: hold to spray single pixels around the mouse.  Click it again for its side window: a slider
        (or the wheel) sets the spray size, 4 x 4 to 24 x 24
+       PETSCII (button under Fill): the C64's characters (upper case / graphics or lower case); clicking one stamps
+       it into the current char (hi-res, in its char color).  Insert and advance... moves on to the next char (the
+       next tile cell in the Tile Set) after each stamp.  Read from VICE's character ROM (PYCHAR_CHARGEN=file).
 Edit column (right of the drawing tools): scroll (wraps), flip X / Y, rotate (45 ... 315, Any; Apply to current
        or Add as a new copy), mirror X / Y, tuck right / left / top / bottom.  Tile Set: the whole tile when its
        chars share one mode and no char repeats.
@@ -57,6 +61,7 @@ Color Swaps (left panel): swap two pens' pixels in the current multicolor char (
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.
 
 Self tests:  python3 -m pychar.model --selftest    python3 -m pychar.transform --selftest
+             python3 -m pychar.petscii --selftest
 """
 from __future__ import annotations
 
