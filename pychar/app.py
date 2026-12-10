@@ -164,10 +164,6 @@ class App:
         """A status message about something that was not done: shown in red until the status changes."""
         self.status = self.alert = msg
 
-    def warn_hires_pen(self, i: int) -> None:
-        self.warn(f"Char {i} is hi-res, so it can't use Multicolor 1 or 2.  To use them, make it multicolor: pick "
-                  f"the Char color pen (key 2), then click a color from 8 to 15 (the bottom two rows).")
-
     # ---- views and selection ----
 
     def set_view(self, view: str) -> None:
@@ -545,20 +541,21 @@ class App:
     def set_pen(self, pen: int) -> None:
         self.pen = pen
         if pen in (PEN_MC1, PEN_MC2) and not self.char_view.multicolor:
-            self.status = (f"{PEN_NAMES[pen]}: it draws in multicolor chars only, and char {self.cur} is hi-res "
-                           f"(char color 0-7)")
+            self.status = (f"Pen: {PEN_NAMES[pen]}  (char {self.cur} is hi-res: drawing with it makes the char "
+                           f"multicolor)")
         else:
             self.status = f"Pen: {PEN_NAMES[pen]}"
 
     def pen_slot_color(self, pen: int) -> int:
-        """The color (0-15) a pen is set to for the current char: for the char color, the value in color RAM."""
+        """The value a pen is set to for the current char: for the char color, the color RAM value (0-7, plus 8
+        when the char is multicolor)."""
         cs = self.set
         if pen == PEN_CHAR:
             return cs.char_color(self.cur, self.ctx_tile)
         return {PEN_BG: cs.bg, PEN_MC1: cs.mc1, PEN_MC2: cs.mc2}[pen]
 
     def pen_shown_color(self, pen: int) -> int:
-        """The color a pen really draws in the current char (a multicolor char color shows color & 7)."""
+        """The color a pen draws in the current char (0-15; the char color is always 0-7)."""
         c = self.pen_slot_color(pen)
         return shown_color(c) if pen == PEN_CHAR else c
 
@@ -578,40 +575,57 @@ class App:
         self.mark()
         self.status = f"{PEN_NAMES[pen]}: {COLOR_NAMES[c]} ({c}), for every char"
 
-    def set_char_color(self, c: int) -> None:
-        """The char color, where the coloring method keeps it: the project's, the current tile's, or the current
-        char's (every selected char in the Char Set).  0-7 is hi-res, 8-15 multicolor.  One undo step."""
+    def color_holders(self, char: int | None = None) -> tuple[list, str]:
+        """What keeps the char color under the coloring method, and its name for the status: the project (Per
+        Project, or Per Tile with no tiles yet), the current tile, or chars (char, else the current char in the Tile
+        Set view and every selected char in the Char Set).  Each holder has a .color: 0-7, plus 8 for multicolor."""
         cs = self.set
         if cs.coloring == "project" or (cs.coloring == "tile" and not cs.tiles):
-            if cs.color == c:
-                return
-            cs.color = c
-            what = ("Every char (Per Project)" if cs.coloring == "project"
-                    else "No tiles yet, so every char (the project color)")
-        elif cs.coloring == "tile":
-            tile = cs.tiles[self.tile]
-            if tile.color == c:
-                return
-            tile.color = c
-            what = f"Tile {self.tile}"
-        else:
-            targets = [self.cur] if self.view == "tiles" else sorted(self.selected)
-            if all(cs.chars[i].color == c for i in targets):
-                return
-            for i in targets:
-                cs.chars[i].color = c
-            what = f"Char {targets[0]}" if len(targets) == 1 else plural(len(targets), "char")
+            return [cs], ("Every char" if cs.coloring == "project" else "Every char (no tiles yet: the project color)")
+        if cs.coloring == "tile":
+            return [cs.tiles[self.tile]], f"Tile {self.tile}"
+        targets = [char] if char is not None else [self.cur] if self.view == "tiles" else sorted(self.selected)
+        return ([cs.chars[i] for i in targets],
+                f"Char {targets[0]}" if len(targets) == 1 else plural(len(targets), "char"))
+
+    def change_char_color(self, fn, char: int | None = None) -> str | None:
+        """Every holder's color becomes fn(its color).  Returns the holders' name, or None when nothing changed
+        (no undo step is made here: the caller marks)."""
+        holders, what = self.color_holders(char)
+        new = [fn(h.color) & 15 for h in holders]
+        if all(h.color == c for h, c in zip(holders, new)):
+            return None
+        for h, c in zip(holders, new):
+            h.color = c
+        return what
+
+    def set_char_color(self, c: int) -> None:
+        """The char color 0-7 (all a char can have), where the coloring method keeps it.  Each char keeps its mode
+        (hi-res or multicolor).  One undo step."""
+        c &= 7
+        what = self.change_char_color(lambda old: c | (old & 8))
+        if what is None:
+            return
         self.mark()
-        mode = (f"multicolor, its char color pixels show {COLOR_NAMES[shown_color(c)]} ({shown_color(c)})"
-                if c >= 8 else "hi-res")
-        self.status = f"{what}: char color {COLOR_NAMES[c]} ({c}), {mode}"
+        self.status = f"{what}: char color {COLOR_NAMES[c]} ({c})"
 
     def set_mode(self, multicolor: bool) -> None:
-        """Hi-res / Multicolor buttons (M key): the char color with bit 3 cleared / set."""
+        """Hi-res / Multicolor buttons (M key): bit 3 of the char color (the color itself stays).  One undo step."""
         if self.editor.no_tiles:
             return
-        c = self.pen_slot_color(PEN_CHAR)
-        self.set_char_color((c | 8) if multicolor else (c & 7))
+        what = self.change_char_color(lambda old: (old & 7) | (8 if multicolor else 0))
+        if what is None:
+            return
+        self.mark()
+        self.status = f"{what}: {'multicolor (4 x 8, fat pixels)' if multicolor else 'hi-res (8 x 8)'}"
+
+    def make_multicolor(self, char: int, pen: int) -> None:
+        """A multicolor pen used on hi-res char `char`: switch it to multicolor (under Per Project / Per Tile
+        coloring, every char / the whole tile with it).  The editor marks the undo step with the drawing."""
+        what = self.change_char_color(lambda old: old | 8, char)
+        if what is not None:
+            self.status = (f"{what} switched to multicolor to draw with {PEN_NAMES[pen]}  (Hi-res or M switches "
+                           f"back; Ctrl+Z undoes)")
 
     def set_coloring(self, coloring: str) -> None:
         cs = self.set

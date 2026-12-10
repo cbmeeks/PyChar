@@ -23,8 +23,8 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
 C64 rules (multicolor text mode)
   hi-res char:     8 x 8 pixels, 1 bit each: background ($D021) / char color (color RAM)
   multicolor char: 4 x 8 fat pixels (2 wide), 2 bits each:
-                   00 background ($D021), 01 multicolor 1 ($D022), 10 multicolor 2 ($D023), 11 char color & 7
-  The char color decides the mode: 0-7 hi-res, 8-15 multicolor (Orange, 8, then shows Black, 0).
+                   00 background ($D021), 01 multicolor 1 ($D022), 10 multicolor 2 ($D023), 11 char color
+  The char color is always 0-7; bit 3 of color RAM is the mode (Hi-res / Multicolor buttons, M).
   Coloring (CharPad's Matrix Coloring Method): Per Project (one char color for all), Per Tile (each tile's
   own), Per Char (each char's own).  Background and multicolor 1 / 2 are shared by every char.
 
@@ -32,7 +32,7 @@ Mouse: left paints with the active pen, right paints the background; wheel over 
        wheel over the char set scrolls it, Ctrl+wheel zooms it (or its - / + buttons).
 Keys:  1-4 pick pen (background, char color, multicolor 1, multicolor 2)   M hi-res/multicolor (char color
        bit 3)   G grid   + / - zoom   [ ] / PgUp PgDn / arrows: other char (Tile Set: other tile)
-       Multicolor 1 / 2 on a hi-res char draw nothing: the status bar says how to make the char multicolor.
+       Drawing with Multicolor 1 / 2 on a hi-res char switches it to multicolor.
        char set: Shift+click (or Shift+arrows) selects a range, Ctrl+click adds / removes one;
        Delete (key or button) deletes the selected chars (tiles using them show char 0 instead, asks first);
        Add appends an empty char, Insert (key or button) puts one before the current char (at most 256 chars)

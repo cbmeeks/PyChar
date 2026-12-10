@@ -5,9 +5,9 @@ A char is 8 bytes: 8 rows of 1 byte, the leftmost pixel in bit 7.
   multicolor: 4 x 8 "fat" pixels (2 hi-res pixels wide), two bits per pixel:
               00 = background ($D021), 01 = multicolor 1 ($D022), 10 = multicolor 2 ($D023),
               11 = the char color (color RAM, only its low 3 bits: colors 0-7)
-In multicolor text mode the VIC-II reads bit 3 of a cell's color RAM: 0-7 shows the char hi-res in that color,
-8-15 shows it multicolor, its "11" pixels in color & 7 (Orange, 8, shows Black).  So a char has no mode of its own:
-its char color decides it, and switching only changes how the same bytes are read.
+In multicolor text mode the VIC-II reads bit 3 of a cell's color RAM as the mode: clear shows the char hi-res, set
+shows it multicolor; the char color itself is the low 3 bits (0-7) either way.  PyChar stores that color RAM value
+(color + 8 for multicolor), so switching the mode only changes how the same bytes are read.
 
 Where the char color comes from is the set's coloring (CharPad's Matrix Coloring Method):
   project   one color for every char ("Per Project", CharPad's Global)
@@ -44,12 +44,12 @@ DEFAULT_COLORING = "char"
 
 
 def is_multicolor(color: int) -> bool:
-    """A char color of 8-15 shows the char multicolor."""
+    """Bit 3 of the color RAM value: the char is shown multicolor."""
     return color >= 8
 
 
 def shown_color(color: int) -> int:
-    """The color a char's own pixels really show: a multicolor char only has colors 0-7."""
+    """The char color itself (0-7), without the mode bit."""
     return color & 7
 
 

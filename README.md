@@ -18,22 +18,19 @@ its icon, to the desktop's app grid / menu (Fedora's Activities; `--uninstall` r
 ## Chars and colors
 
 - A new set has 256 empty chars (8 x 8) and no tiles.
-- The char color (color RAM) decides the mode, as in the C64's multicolor text mode. Colors 0-7 make the char
-  hi-res. Colors 8-15 make it multicolor, and its char-color pixels then show `color & 7`: Orange (8) shows Black,
-  Light Blue (14) shows Blue.
-- With the Char color pen active, colors 8-15 carry a centered "MC". While the current char is hi-res, they are
-  drawn in the colors they would really show (0-7).
+- A char color can only be 0-7: in the C64's multicolor text mode, bit 3 of color RAM is the char's mode. So with the
+  Char color pen active, only colors 0-7 are shown. Picking one keeps the char's mode, and the toolbar's Hi-res /
+  Multicolor buttons (or M) switch the mode.
 - Background ($D021), Multicolor 1 ($D022) and Multicolor 2 ($D023) are shared by every char.
 - A new set starts with a white char color, green Multicolor 1 and orange Multicolor 2.
-- Drawing with Multicolor 1 or 2 on a hi-res char changes nothing. The status bar then explains how to make the
-  char multicolor.
+- Drawing with Multicolor 1 or 2 on a hi-res char switches it to multicolor (Ctrl+Z undoes both).
 
 | Multicolor bits | Shows |
 |---|---|
 | 00 | background, $D021 |
 | 01 | multicolor 1, $D022 |
 | 10 | multicolor 2, $D023 |
-| 11 | char color & 7 (color RAM) |
+| 11 | char color, 0-7 (color RAM) |
 
 ## Coloring (CharPad's Matrix Coloring Method)
 

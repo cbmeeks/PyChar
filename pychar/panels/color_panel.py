@@ -1,14 +1,12 @@
 """Left panel: the 16 C64 colors, the pens, Color Swaps and the palette chooser.
 
 The char color pen follows the Coloring method (Per Project / Per Tile / Per Char): clicking a color sets the
-project's, the current tile's or the current char's color (every selected char in the Char Set).  Colors 0-7 make the
-char hi-res; 8-15 make it multicolor, and its char color pixels then show color & 7, as on the C64.  While the char color
-pen is active the swatches 8-15 carry a centered "MC", and while the current char is hi-res they are drawn in the
-colors 0-7 they would really show.  Background ($D021), Multicolor 1 ($D022) and Multicolor 2
-($D023) are shared by every char.
+project's, the current tile's or the current char's color (every selected char in the Char Set).  A char color can
+only be 0-7 (in multicolor text mode the VIC-II uses color RAM's bit 3 as the mode), so while the char color pen is
+active only colors 0-7 are shown; the mode stays as it is (Hi-res / Multicolor buttons, M).  Background ($D021),
+Multicolor 1 ($D022) and Multicolor 2 ($D023) take any of the 16 colors and are shared by every char.
 
-Multicolor 1 / 2 can always be picked; drawing with them on a hi-res char changes nothing and the status bar explains
-how to make the char multicolor.
+Multicolor 1 / 2 can always be picked; drawing with them on a hi-res char switches it to multicolor.
 
 Color Swaps (collapsed until its header is clicked): for Char color, Multicolor 1 and Multicolor 2, the two other pens
 are listed under it; clicking one swaps those two pens' pixels in the current char after a confirmation.  Multicolor
@@ -64,31 +62,29 @@ class ColorPanel(Panel):
         y += 22
         sw = (r.w - 24 - (self.COLS - 1) * self.GAP) // self.COLS
         self.swatch_hits = []
-        active_color = app.pen_slot_color(app.pen)
-        for c in range(16):
+        active_color = app.pen_slot_color(app.pen) & (7 if char_pen else 15)
+        for c in range(8 if char_pen else 16):                  # the char color: 0-7 only
             sr = pygame.Rect(x + (c % self.COLS) * (sw + self.GAP), y + (c // self.COLS) * (sw + self.GAP), sw, sw)
-            mc_tag = char_pen and c >= 8                        # as the char color: the char turns multicolor
-            # a hi-res char's char color pen: 8-15 look like 0-7, the color they really show (c & 7)
-            rgb = constants.C64[shown_color(c) if mc_tag and not view.multicolor else c]
+            rgb = constants.C64[c]
             pygame.draw.rect(scr, rgb, sr, border_radius=4)
-            ink = ink_for(rgb)
-            app.text(str(c), (sr.x + 5, sr.y + 3), ink, app.small)
-            if mc_tag:
-                tw, th = app.font.size("MC")
-                app.text("MC", (sr.centerx - tw // 2, sr.centery - th // 2), ink)
+            app.text(str(c), (sr.x + 5, sr.y + 3), ink_for(rgb), app.small)
             sel = c == active_color
             pygame.draw.rect(scr, ACCENT if sel else GRID_LINE, sr, 3 if sel else 1, border_radius=4)
             self.swatch_hits.append((sr, c))
-        y += 4 * (sw + self.GAP)
-        if char_pen:
-            app.text("Char color 0-7: hi-res,  8-15: multicolor", (x, y), DIM, app.small)
-        y += 22
+        if char_pen:                                            # where 8-15 would be: why they aren't (the panel
+            note = pygame.Rect(x, y + 2 * (sw + self.GAP), r.w - 24, 2 * sw + self.GAP)  # below never moves)
+            pygame.draw.rect(scr, GRID_LINE, note, 1, border_radius=4)
+            lines = ["A char color can only be 0-7.", "",
+                     "Hi-res / Multicolor (M) sets", "the char's mode."]
+            ty = note.centery - len(lines) * 18 // 2
+            for k, line in enumerate(lines):
+                app.text(line, (note.centerx - app.small.size(line)[0] // 2, ty + k * 18), DIM, app.small)
+        y += 4 * (sw + self.GAP) + 8
 
         app.text("Pens  (click / keys 1-4)", (x, y), DIM, app.small)
         y += 22
         self.pen_hits = []
         for pen in PEN_ORDER:
-            usable = view.multicolor or pen in (PEN_BG, PEN_CHAR)
             pr = pygame.Rect(x, y, r.w - 24, self.PEN_H - 4)
             if pen == app.pen:
                 pygame.draw.rect(scr, BTN_HOT, pr, border_radius=4)
@@ -100,12 +96,11 @@ class ColorPanel(Panel):
             name = PEN_NAMES[pen]
             if pen == PEN_CHAR:
                 name += f"  ({COLORING_NAMES[app.set.coloring].lower()})"
-            app.text(f"{PEN_KEYS[pen]}  {name}", (box.right + 8, pr.y + 1), TEXT if usable else DIM, app.small)
+            app.text(f"{PEN_KEYS[pen]}  {name}", (box.right + 8, pr.y + 1), TEXT, app.small)
             if pen == PEN_CHAR:
-                info = (f"{COLOR_NAMES[ci]} ({ci}): multicolor, shows {COLOR_NAMES[shown_color(ci)]}" if ci >= 8
-                        else f"{COLOR_NAMES[ci]} ({ci}): hi-res")
+                info = f"{COLOR_NAMES[ci & 7]} ({ci & 7}),  {'multicolor' if ci >= 8 else 'hi-res'} char"
             else:
-                info = f"{COLOR_NAMES[ci]}  {PEN_REG[pen]}" + ("" if usable else "  (multicolor chars)")
+                info = f"{COLOR_NAMES[ci]}  {PEN_REG[pen]}"
             app.text(info, (box.right + 8, pr.y + 15), DIM, app.small)
             self.pen_hits.append((pr, pen))
             y += self.PEN_H
@@ -142,13 +137,10 @@ class ColorPanel(Panel):
             if sr.collidepoint(mouse):
                 rgb = constants.C64[c]
                 self.hint = f"{c}  {COLOR_NAMES[c]}  #{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
-                if char_pen:
-                    self.hint += (f"    as the char color: multicolor char, its char color pixels show "
-                                  f"{COLOR_NAMES[shown_color(c)]}" if c >= 8 else "    as the char color: hi-res char")
         for pr, pen in self.pen_hits:
             if pr.collidepoint(mouse) and pen in (PEN_MC1, PEN_MC2) and not view.multicolor:
-                self.hint = (f"{PEN_NAMES[pen]} draws in multicolor chars only (char color 8-15); this char is "
-                             "hi-res")
+                self.hint = (f"{PEN_NAMES[pen]}: char {app.cur} is hi-res, so drawing with it makes the char "
+                             "multicolor")
         for sr, a, b in self.swap_hits:
             if sr.collidepoint(mouse):
                 self.hint = f"Swap the {PEN_NAMES[a]} and {PEN_NAMES[b]} pixels in char {app.cur} (asks first)"

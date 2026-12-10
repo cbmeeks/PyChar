@@ -6,8 +6,8 @@ of one hi-res pixel in screen pixels.  The largest zoom is whatever makes the wh
 every frame; the editor starts at that largest zoom and stays there when the window is resized, until the user zooms
 out.
 
-A char's mode comes from its char color (model.py): 0-7 hi-res, 8-15 multicolor.  Drawing with Multicolor 1 / 2 in a
-hi-res char changes nothing and the status bar says how to make the char multicolor.
+A char's mode is bit 3 of its char color (model.py): hi-res or multicolor; the color itself is always 0-7.  Drawing
+with Multicolor 1 / 2 in a hi-res char switches it to multicolor first (one undo step with the drawing).
 
 The Image menu (image_menu.py) puts a reference image under the grid to trace (reference.py).  Space toggles Move
 Image; middle drag and Ctrl+wheel move / zoom it at any time.  The Coloring menu (color_menu.py) picks where the char
@@ -33,7 +33,7 @@ import pygame
 from .. import constants, transform
 from ..constants import ACCENT, BTN_HOT, CHAR_H, CHAR_W, DIM, GRID_LINE, PANEL, TEXT, UI_BG, WARN
 from ..icons import icon
-from ..model import PEN_BG, Char, CharSet, CharView, COLORING_NAMES
+from ..model import PEN_BG, PEN_MC1, PEN_MC2, Char, CharSet, CharView, COLORING_NAMES
 from ..widgets import Button, dim
 from .base import Panel
 from .color_menu import ColorMenu
@@ -308,9 +308,7 @@ class EditorPanel(Panel):
         for _ in range(max(1, self.air_w * self.air_h // 100)):
             a, d = random.uniform(0, 2 * math.pi), math.sqrt(random.random())
             hx, hy = math.floor(cx + rx * d * math.cos(a)), math.floor(cy + ry * d * math.sin(a))
-            if 0 <= hx < lay.px_w and 0 <= hy < lay.px_h:
-                self.changed |= lay.set(hx // lay.unit, hy, self.stroke)
-        self.check_blocked(lay)
+            lay = self.put(lay, hx, hy)
 
     # ---- zoom ----
 
@@ -665,11 +663,33 @@ class EditorPanel(Panel):
         y = (pos[1] - self.canvas.y) // max(1, self.zoom)
         return max(0, min(lay.cols - 1, x)), max(0, min(lay.rows - 1, y))
 
-    def check_blocked(self, lay: Layout) -> None:
-        """A multicolor pen was used on a hi-res char: say why nothing happened and how to fix it."""
-        if lay.blocked is not None:
-            self.app.warn_hires_pen(lay.blocked)
-            lay.blocked = None
+    def put(self, lay: Layout, hx: int, hy: int) -> Layout:
+        """Paint the stroke's pen at hi-res pixel (hx, hy).  A multicolor pen on a hi-res char first switches that
+        char to multicolor (App.make_multicolor), so the layout is read again: the layout to go on with is returned.
+        Positions are in hi-res pixels so they stay right when the grid turns into fat pixels mid-stroke."""
+        if not (0 <= hx < lay.px_w and 0 <= hy < lay.px_h):
+            return lay
+        hit = lay.locate(hx // lay.unit, hy)
+        if self.stroke in (PEN_MC1, PEN_MC2) and not hit[1].multicolor:
+            self.app.make_multicolor(hit[0], self.stroke)
+            self.changed = True                                 # the switch alone is an edit (one undo step)
+            lay = self.lay
+        self.changed |= lay.set(hx // lay.unit, hy, self.stroke)
+        return lay
+
+    def stamp(self, lay: Layout, hx: int, hy: int) -> Layout:
+        """One mark of the pen at hi-res pixel (hx, hy): one of the char's own cells, or 2 x 2 of them for the thick
+        pen (cells past the edge are skipped)."""
+        lay = self.put(lay, hx, hy)
+        if self.app.tool != "draw2":
+            return lay
+        hit = lay.locate(hx // lay.unit, hy)
+        pw = 2 if hit is not None and hit[1].multicolor else 1
+        hx -= (hx % CHAR_W) % pw                                # the start of the char's own cell
+        for dy in range(2):
+            for dx in range(2):
+                lay = self.put(lay, hx + dx * pw, hy + dy)
+        return lay
 
     def click(self, pos, button: int) -> None:
         for b in self.tool_buttons + self.buttons:
@@ -715,29 +735,31 @@ class EditorPanel(Panel):
             self.layout_strip()
         pen = app.pen if button == 1 else PEN_BG
         if app.tool == "fill":
+            switched = pen in (PEN_MC1, PEN_MC2) and not hit[1].multicolor
+            if switched:                                        # a multicolor pen: the char turns multicolor first
+                app.make_multicolor(hit[0], pen)
+                lay = self.lay
+                cell = self.cell_at(pos, lay)
+                hit = lay.locate(*cell)
             if app.view == "tiles":
                 changed = lay.fill(*cell, pen)
             else:
                 _, view, lx, ly = hit
-                value = view.pen_value(pen)
-                changed = False if value is None else view.fill(lx, ly, value)
-                if value is None:
-                    lay.blocked = hit[0]
-            self.check_blocked(lay)
-            if changed:
+                changed = view.fill(lx, ly, view.pen_value(pen))
+            if changed or switched:
                 app.mark()
             return
         self.stroke = pen
+        self.changed = False
         if app.tool in self.SHAPES:
             self.shape = (cell, cell)
             return
         if app.tool == "air":
-            self.changed = False
             self.spray(lay)
             return
-        self.last_cell = cell
-        self.changed = self.stamp(lay, *cell)
-        self.check_blocked(lay)
+        hx = cell[0] * lay.unit
+        self.last_cell = (hx, cell[1])
+        self.stamp(lay, hx, cell[1])
 
     def motion(self, e) -> None:
         if self.air_drag:
@@ -759,21 +781,10 @@ class EditorPanel(Panel):
         if cell is None:
             self.last_cell = None
             return
-        for x, y in line_cells(self.last_cell or cell, cell):
-            self.changed |= self.stamp(lay, x, y)
-        self.last_cell = cell
-        self.check_blocked(lay)
-
-    def stamp(self, lay: Layout, x: int, y: int) -> bool:
-        """One mark of the pen at cell (x, y): a single cell, or 2 x 2 of the char's own cells for the thick pen
-        (cells past the edge are skipped).  True when something changed."""
-        n = 2 if self.app.tool == "draw2" else 1
-        step = lay.cell_w(x, y)
-        changed = False
-        for dy in range(n):
-            for dx in range(n):
-                changed |= lay.set(x + dx * step, y + dy, self.stroke)
-        return changed
+        here = (cell[0] * lay.unit, cell[1])                    # hi-res pixels (see put)
+        for x, y in line_cells(self.last_cell or here, here):
+            lay = self.stamp(lay, x, y)
+        self.last_cell = here
 
     def release(self, pos, button: int) -> None:
         if self.air_drag:
@@ -784,9 +795,9 @@ class EditorPanel(Panel):
             return
         if self.shape is not None and self.stroke is not None and not self.no_tiles:
             lay = self.lay
+            unit = lay.unit                                     # the shape's cells are in this grid's units
             for x, y in self.shape_cells(self.shape[0], self.shape_end(pos, lay)):
-                self.changed |= lay.set(x, y, self.stroke)
-            self.check_blocked(lay)
+                lay = self.put(lay, x * unit, y)
         self.shape = None
         if self.stroke is not None and self.changed:
             self.app.mark()
@@ -881,8 +892,8 @@ class Layout:
 
     The tools draw on one grid of cells across the whole layout: fat pixels when every char in it is multicolor,
     else hi-res pixels.  Each cell belongs to one char and maps to a cell in that char's own mode, so a tile can mix
-    hi-res and multicolor chars and shapes can cross from one char into the next.  A multicolor pen used on a hi-res
-    char paints nothing: `blocked` then holds that char's index (the editor tells the user)."""
+    hi-res and multicolor chars and shapes can cross from one char into the next.  A multicolor pen never paints a hi-res
+    char here: the editor (EditorPanel.put) switches the char to multicolor first."""
 
     def __init__(self, cs: CharSet, slots: list[int], w: int, h: int, tile: int | None = None,
                  views: list[CharView] | None = None):
@@ -893,7 +904,6 @@ class Layout:
         self.unit = 2 if multi and all(multi) else 1            # a grid cell's width in hi-res pixels
         self.px_w, self.px_h = w * CHAR_W, h * CHAR_H           # the size in hi-res pixels
         self.cols, self.rows = self.px_w // self.unit, self.px_h
-        self.blocked: int | None = None
 
     def locate(self, gx: int, gy: int) -> tuple[int, CharView, int, int] | None:
         """(char index, its view, x, y in the char's own cells) for grid cell (gx, gy); None off the grid."""
@@ -923,17 +933,18 @@ class Layout:
         if hit is None:
             return None
         value = hit[1].pen_value(pen)
-        return None if value is None else self.cs.pixel_color(hit[1], value)
+        if value is None:                                       # it will turn the char multicolor
+            return self.cs.pen_color(hit[1].color, pen)
+        return self.cs.pixel_color(hit[1], value)
 
     def set(self, gx: int, gy: int, pen: int) -> bool:
         """Paint the cell with the pen in the char's own mode.  True when it changed."""
         hit = self.locate(gx, gy)
         if hit is None:
             return False
-        i, v, x, y = hit
+        _, v, x, y = hit
         value = v.pen_value(pen)
         if value is None:
-            self.blocked = i
             return False
         return v.set(x, y, value)
 
