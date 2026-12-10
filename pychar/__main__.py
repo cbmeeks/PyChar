@@ -1,0 +1,85 @@
+"""PyChar: a Commodore 64 character set and tile editor (PyGame), in the spirit of CharPad.
+
+Run:  ./pychar.sh      or      python3 -m pychar
+Desktop launcher and icon:  python3 -m pychar.install_desktop   (--uninstall removes them)
+
+Phase 1: the layout and editing.  New, Undo, Redo and Exit work; Open, Import, Save, Save As, Export and Compress are
+shown grayed out until a later version.
+
+Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one class per panel)
+  app.py                 window, top bar, status bar, event dispatch, modals, undo, char and tile operations
+  model.py               Char / Tile / CharSet (VIC-II char data), coloring methods, rendering
+  appicon.py             the icon, drawn in code;  install_desktop.py: the desktop launcher
+  palette.py             VICE's internal NTSC palette (a port of VICE's color code), VICE .vpl files
+  transform.py           scroll / flip / rotate / mirror / tuck for the edit column
+  reference.py           the reference image under the editor's grid (panels/image_menu: its menu)
+  panels/color_panel     left:   the 16 colors, the pens, Color Swaps, the palette chooser
+  panels/editor_panel    center: the Char Editor (the magnified char or tile), its toolbar and tool columns
+  panels/color_menu      the toolbar's Coloring menu: Per Project / Per Tile / Per Char
+  panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (3x default); click one to edit it.
+                         Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
+                         Below both tabs: the Preview (4x)
+
+C64 rules (multicolor text mode)
+  hi-res char:     8 x 8 pixels, 1 bit each: background ($D021) / char color (color RAM)
+  multicolor char: 4 x 8 fat pixels (2 wide), 2 bits each:
+                   00 background ($D021), 01 multicolor 1 ($D022), 10 multicolor 2 ($D023), 11 char color & 7
+  The char color decides the mode: 0-7 hi-res, 8-15 multicolor (Orange, 8, then shows Black, 0).
+  Coloring (CharPad's Matrix Coloring Method): Per Project (one char color for all), Per Tile (each tile's
+  own), Per Char (each char's own).  Background and multicolor 1 / 2 are shared by every char.
+
+Mouse: left paints with the active pen, right paints the background; wheel over the editor zooms;
+       wheel over the char set scrolls it, Ctrl+wheel zooms it (or its - / + buttons).
+Keys:  1-4 pick pen (background, char color, multicolor 1, multicolor 2)   M hi-res/multicolor (char color
+       bit 3)   G grid   + / - zoom   [ ] / PgUp PgDn / arrows: other char (Tile Set: other tile)
+       Multicolor 1 / 2 on a hi-res char draw nothing: the status bar says how to make the char multicolor.
+       char set: Shift+click (or Shift+arrows) selects a range, Ctrl+click adds / removes one;
+       Delete (key or button) deletes the selected chars (tiles using them show char 0 instead, asks first);
+       Add appends an empty char, Insert (key or button) puts one before the current char (at most 256 chars)
+       Ctrl+C copy / Ctrl+X cut the selected chars, Ctrl+V paste over the chars from the current one on,
+       Ctrl+Shift+V insert them before the current one
+       D pen   T thick pen (2x2)   F flood fill   L line   R rectangle   Shift+R filled rectangle   C circle
+       Shift+C filled circle (shapes: drag from corner to corner, Shift keeps them square / round, Esc cancels)
+       A airbrush: hold to spray single pixels around the mouse.  Click it again for its side window: a slider
+       (or the wheel) sets the spray size, 4 x 4 to 24 x 24
+Edit column (right of the drawing tools): scroll (wraps), flip X / Y, rotate (45 ... 315, Any; Apply to current
+       or Add as a new copy), mirror X / Y, tuck right / left / top / bottom.  Tile Set: the whole tile when its
+       chars share one mode and no char repeats.
+Tile Set tab: Add (from W x H selected chars, else blank unused chars), Insert, Copy, Paste, Delete (Delete /
+       Insert keys, Ctrl+C / Ctrl+V); Size (1x1 ... 8x8).  Clicking a tile edits its chars in place: every tile
+       using one of them changes too.  In the editor a click makes the char under it current (Ctrl+click: only
+       that, no drawing).
+Toolbar: Hi-res / Multicolor, Zoom, Coloring menu, Grid, Image menu (reference image to trace; Space Move Image,
+       middle drag / Ctrl+wheel move and zoom it), Clear
+       Ctrl+N new   Ctrl+Z undo   Ctrl+Y / Ctrl+Shift+Z redo   Ctrl+Q exit (asks first when there are unsaved
+       changes)
+Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
+Palette list (left panel): click shows a palette; double-click makes it the default for new projects.
+
+Self tests:  python3 -m pychar.model --selftest    python3 -m pychar.transform --selftest
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+if __package__ in (None, ""):                       # run as a plain script: python3 pychar
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    __package__ = "pychar"
+
+from pychar import palette                          # noqa: E402
+from pychar.app import App                          # noqa: E402
+from pychar.model import CharSet                    # noqa: E402
+
+
+def main() -> int:
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__)
+        return 0
+    palette.startup()
+    App(CharSet()).run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

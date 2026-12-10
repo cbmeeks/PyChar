@@ -1,0 +1,332 @@
+"""The char set: chars in VIC-II format, the tiles built from them, and the shared color registers.
+
+A char is 8 bytes: 8 rows of 1 byte, the leftmost pixel in bit 7.
+  hi-res:     8 x 8, one bit per pixel:  0 = background ($D021), 1 = the char color (color RAM)
+  multicolor: 4 x 8 "fat" pixels (2 hi-res pixels wide), two bits per pixel:
+              00 = background ($D021), 01 = multicolor 1 ($D022), 10 = multicolor 2 ($D023),
+              11 = the char color (color RAM, only its low 3 bits: colors 0-7)
+In multicolor text mode the VIC-II reads bit 3 of a cell's color RAM: 0-7 shows the char hi-res in that color,
+8-15 shows it multicolor, its "11" pixels in color & 7 (Orange, 8, shows Black).  So a char has no mode of its own:
+its char color decides it, and switching only changes how the same bytes are read.
+
+Where the char color comes from is the set's coloring (CharPad's Matrix Coloring Method):
+  project   one color for every char ("Per Project", CharPad's Global)
+  tile      each tile has a color; a char shows the color of the tile it is shown in ("Per Tile").  Outside a tile
+            (the Char Set) the current tile's color is used, or the project color while there are no tiles
+  char      each char has its own color ("Per Char")
+All three colors are kept, so switching the method loses nothing.
+
+Tiles (CharPad style): each tile is a W x H grid (1-8 each, the same size for the whole set) of char indices, row by
+row.  Many tiles can use the same char.  A new set has no tiles.
+
+Self test:  python3 -m pychar.model --selftest
+"""
+from __future__ import annotations
+
+import pickle
+import sys
+from pathlib import Path
+
+import pygame
+
+from . import constants
+from .constants import (CHAR_BYTES, CHAR_H, CHAR_W, DEFAULT_BG, DEFAULT_CHARS, DEFAULT_COLOR, DEFAULT_MC1,
+                        DEFAULT_MC2)
+
+# Pens: what a pixel value means.  In a multicolor char the value is the bit pair; hi-res uses BG and CHAR only.
+PEN_BG, PEN_MC1, PEN_MC2, PEN_CHAR = 0, 1, 2, 3
+PEN_NAMES = {PEN_BG: "Background", PEN_MC1: "Multicolor 1", PEN_MC2: "Multicolor 2", PEN_CHAR: "Char color"}
+DEFAULT_TILE = (2, 2)       # the tile size, in chars (W x H)
+MAX_TILE = 8                # tiles are at most 8 x 8 chars
+COLORINGS = ("project", "tile", "char")
+COLORING_NAMES = {"project": "Per Project", "tile": "Per Tile", "char": "Per Char"}
+DEFAULT_COLORING = "char"
+
+
+def is_multicolor(color: int) -> bool:
+    """A char color of 8-15 shows the char multicolor."""
+    return color >= 8
+
+
+def shown_color(color: int) -> int:
+    """The color a char's own pixels really show: a multicolor char only has colors 0-7."""
+    return color & 7
+
+
+class Char:
+    def __init__(self, data: bytes | None = None, color: int = DEFAULT_COLOR):
+        self.data = bytearray(data if data is not None else CHAR_BYTES)
+        self.color = color & 15         # used when the coloring is Per Char
+
+    def as_tuple(self) -> tuple:
+        """Everything about the char: Char(*c.as_tuple()) is a copy."""
+        return bytes(self.data), self.color
+
+    def clear(self) -> None:
+        self.data[:] = bytes(CHAR_BYTES)
+
+    def is_blank(self) -> bool:
+        return not any(self.data)
+
+
+class CharView:
+    """A char read in one mode (the mode its char color gives it where it is shown), with PySprite's Sprite
+    interface: get / set / fill / swap work in that mode's pixels (fat pixels for multicolor)."""
+
+    def __init__(self, char: Char, color: int):
+        self.char = char
+        self.color = color              # the char color in effect (0-15)
+        self.multicolor = is_multicolor(color)
+
+    @property
+    def data(self) -> bytearray:
+        return self.char.data
+
+    @property
+    def width(self) -> int:
+        """Pixels across in the current mode: 8 hi-res or 4 multicolor."""
+        return CHAR_W // 2 if self.multicolor else CHAR_W
+
+    def get(self, x: int, y: int) -> int:
+        b = self.char.data[y]
+        if self.multicolor:
+            return (b >> (6 - x * 2)) & 3
+        return (b >> (7 - x)) & 1
+
+    def set(self, x: int, y: int, v: int) -> bool:
+        """Set a pixel in the current mode.  Returns True when it changed."""
+        if not (0 <= x < self.width and 0 <= y < CHAR_H):
+            return False
+        old = self.char.data[y]
+        if self.multicolor:
+            sh = 6 - x * 2
+            new = (old & ~(3 << sh) & 0xFF) | ((v & 3) << sh)
+        else:
+            sh = 7 - x
+            new = (old & ~(1 << sh) & 0xFF) | ((v & 1) << sh)
+        if new == old:
+            return False
+        self.char.data[y] = new
+        return True
+
+    def fill(self, x: int, y: int, v: int) -> bool:
+        """Flood fill (4-connected) the area of same-valued pixels around (x, y) with v."""
+        if not (0 <= x < self.width and 0 <= y < CHAR_H):
+            return False
+        old = self.get(x, y)
+        if old == (v & (3 if self.multicolor else 1)):
+            return False
+        stack = [(x, y)]
+        while stack:
+            cx, cy = stack.pop()
+            if 0 <= cx < self.width and 0 <= cy < CHAR_H and self.get(cx, cy) == old:
+                self.set(cx, cy, v)
+                stack += ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1))
+        return True
+
+    def swap(self, a: int, b: int) -> bool:
+        """Every pixel of value a becomes b and every b becomes a.  True when anything changed."""
+        changed = False
+        for y in range(CHAR_H):
+            for x in range(self.width):
+                v = self.get(x, y)
+                if v in (a, b) and a != b:
+                    changed |= self.set(x, y, b if v == a else a)
+        return changed
+
+    def pen_value(self, pen: int) -> int | None:
+        """The pixel value a pen writes, or None when the pen can't be used here (Multicolor 1 / 2 in a hi-res
+        char: it has only the background and the char color)."""
+        if self.multicolor:
+            return pen
+        if pen in (PEN_MC1, PEN_MC2):
+            return None
+        return 1 if pen == PEN_CHAR else 0
+
+
+class Tile:
+    def __init__(self, chars: list[int], color: int = DEFAULT_COLOR):
+        self.chars = list(chars)        # W * H char indices, row by row
+        self.color = color & 15         # used when the coloring is Per Tile
+
+    def as_tuple(self) -> tuple:
+        return tuple(self.chars), self.color
+
+
+class CharSet:
+    def __init__(self, count: int = DEFAULT_CHARS):
+        self.chars = [Char() for _ in range(count)]
+        self.tiles: list[Tile] = []
+        self.tile_w, self.tile_h = DEFAULT_TILE
+        self.bg = DEFAULT_BG            # $D021
+        self.mc1 = DEFAULT_MC1          # $D022
+        self.mc2 = DEFAULT_MC2          # $D023
+        self.color = DEFAULT_COLOR      # the char color when the coloring is Per Project (and the fallback)
+        self.coloring = DEFAULT_COLORING
+        self.palette = ""               # label of the palette the set was drawn with ("" = the default palette)
+        self.path: Path | None = None
+
+    # ---- colors ----
+
+    def char_color(self, i: int, tile: int | None = None) -> int:
+        """The char color (0-15) char i has when it is shown in tile `tile` (None: outside any tile)."""
+        if self.coloring == "project":
+            return self.color
+        if self.coloring == "tile":
+            if tile is not None and 0 <= tile < len(self.tiles):
+                return self.tiles[tile].color
+            return self.color
+        return self.chars[i].color
+
+    def multicolor(self, i: int, tile: int | None = None) -> bool:
+        return is_multicolor(self.char_color(i, tile))
+
+    def view(self, i: int, tile: int | None = None) -> CharView:
+        return CharView(self.chars[i], self.char_color(i, tile))
+
+    def pen_color(self, color: int, pen: int) -> int:
+        """The C64 color a pen shows in a char whose char color is `color`."""
+        if pen == PEN_BG:
+            return self.bg
+        if pen == PEN_MC1:
+            return self.mc1
+        if pen == PEN_MC2:
+            return self.mc2
+        return shown_color(color)
+
+    def pixel_color(self, view: CharView, v: int) -> int:
+        """The C64 color of pixel value v in the char's mode."""
+        if view.multicolor:
+            return self.pen_color(view.color, v)
+        return shown_color(view.color) if v else self.bg
+
+    # ---- tiles ----
+
+    @property
+    def tile_size(self) -> int:
+        return self.tile_w * self.tile_h
+
+    def tiles_using(self, indices) -> list[int]:
+        """The tiles that show one of these chars."""
+        want = set(indices)
+        return [t for t, tile in enumerate(self.tiles) if want.intersection(tile.chars)]
+
+    def remap_tile_chars(self, fn) -> None:
+        """After chars were inserted / deleted: every tile's char i becomes fn(i) (None: char 0)."""
+        for tile in self.tiles:
+            tile.chars = [j if j is not None else 0 for j in map(fn, tile.chars)]
+
+    def resize_tiles(self, w: int, h: int) -> None:
+        """A new tile size: every tile keeps its top-left part, new cells show char 0."""
+        for tile in self.tiles:
+            old = tile.chars
+            tile.chars = [old[y * self.tile_w + x] if x < self.tile_w and y < self.tile_h else 0
+                          for y in range(h) for x in range(w)]
+        self.tile_w, self.tile_h = w, h
+
+    # ---- rendering ----
+
+    def render(self, i: int, tile: int | None = None) -> pygame.Surface:
+        """Char i at 1:1 (8 x 8) in the colors it has in tile `tile`."""
+        surf = pygame.Surface((CHAR_W, CHAR_H))
+        surf.fill(constants.C64[self.bg])
+        self.draw_pixels(self.view(i, tile), surf)
+        return surf
+
+    def draw_pixels(self, view: CharView, surf: pygame.Surface, x0: int = 0, y0: int = 0) -> None:
+        """The char's pixels onto surf at 1:1 (its background pixels left out)."""
+        pw = 2 if view.multicolor else 1
+        for y in range(CHAR_H):
+            for x in range(view.width):
+                v = view.get(x, y)
+                if v:
+                    surf.fill(constants.C64[self.pixel_color(view, v)], (x0 + x * pw, y0 + y, pw, 1))
+
+    # ---- undo snapshots ----
+
+    def snapshot(self) -> bytes:
+        return pickle.dumps(([c.as_tuple() for c in self.chars], [t.as_tuple() for t in self.tiles],
+                             (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring))
+
+    def restore(self, blob: bytes) -> None:
+        chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring = \
+            pickle.loads(blob)
+        self.chars[:] = [Char(*item) for item in chars]
+        self.tiles[:] = [Tile(list(cs), color) for cs, color in tiles]
+
+    def char_bytes(self) -> bytes:
+        """The chars as the C64 keeps them: 8 bytes each."""
+        return b"".join(bytes(c.data) for c in self.chars)
+
+
+# ---- self test ------------------------------------------------------------------------------------
+
+def _selftest() -> int:
+    c = Char()
+    hi = CharView(c, 1)
+    assert not hi.multicolor and hi.width == 8
+    assert hi.set(0, 0, 1) and hi.set(7, 7, 1) and not hi.set(0, 0, 1) and not hi.set(8, 0, 1)
+    assert c.data[0] == 0x80 and c.data[7] == 0x01 and hi.get(0, 0) == 1 and hi.get(1, 0) == 0
+    mc = CharView(c, 13)                                    # light green: multicolor
+    assert mc.multicolor and mc.width == 4 and mc.get(0, 0) == 2 and mc.get(3, 7) == 1
+    c.clear()
+    for x, v in enumerate([1, 2, 3, 0]):
+        mc.set(x, 3, v)
+    assert c.data[3] == 0b01101100
+    # pens: MC1 / MC2 are refused in a hi-res char
+    assert hi.pen_value(PEN_MC1) is None and hi.pen_value(PEN_MC2) is None
+    assert hi.pen_value(PEN_CHAR) == 1 and hi.pen_value(PEN_BG) == 0
+    assert mc.pen_value(PEN_MC2) == 2 and mc.pen_value(PEN_CHAR) == 3
+    # fill and swap
+    f = Char()
+    fv = CharView(f, 1)
+    assert fv.fill(3, 3, 1) and bytes(f.data) == b"\xff" * 8 and not fv.fill(0, 0, 1)
+    w = CharView(Char(), 9)
+    for x, v in enumerate([1, 2, 3, 0]):
+        w.set(x, 0, v)
+    before = bytes(w.data)
+    assert w.swap(PEN_CHAR, PEN_MC1) and [w.get(x, 0) for x in range(4)] == [3, 2, 1, 0]
+    assert w.swap(PEN_MC1, PEN_CHAR) and bytes(w.data) == before
+    # colors: the "11" pixels of a multicolor char show color & 7
+    cs = CharSet()
+    assert len(cs.chars) == DEFAULT_CHARS and cs.tiles == [] and cs.coloring == "char"
+    cs.chars[5].color = 8                                   # orange: multicolor, shows black
+    v5 = cs.view(5)
+    assert v5.multicolor and cs.pixel_color(v5, 3) == 0 and cs.pixel_color(v5, 1) == cs.mc1
+    assert cs.pixel_color(cs.view(4), 1) == 1 and cs.pixel_color(cs.view(4), 0) == cs.bg
+    # coloring methods
+    cs.tiles.append(Tile([5, 6, 7, 8], color=10))
+    assert cs.char_color(5) == 8
+    cs.coloring = "project"
+    cs.color = 3
+    assert cs.char_color(5) == 3 and cs.char_color(200) == 3 and not cs.multicolor(5)
+    cs.coloring = "tile"
+    assert cs.char_color(5, 0) == 10 and cs.multicolor(6, 0) and cs.char_color(5) == 3    # outside a tile
+    cs.coloring = "char"
+    assert cs.char_color(5, 0) == 8                         # every color was kept
+    # snapshots
+    cs.chars[5].data[0] = 0xAA
+    blob = cs.snapshot()
+    cs.chars[5].clear()
+    cs.tiles.clear()
+    cs.coloring, cs.tile_w = "tile", 4
+    cs.restore(blob)
+    assert cs.chars[5].data[0] == 0xAA and cs.chars[5].color == 8 and cs.coloring == "char"
+    assert len(cs.tiles) == 1 and cs.tiles[0].chars == [5, 6, 7, 8] and cs.tile_w == 2
+    # remapping: char 6 deleted, the later ones move back
+    cs.remap_tile_chars(lambda i: None if i == 6 else i - (i > 6))
+    assert cs.tiles[0].chars == [5, 0, 6, 7]
+    assert cs.tiles_using([7]) == [0] and cs.tiles_using([100]) == []
+    cs.resize_tiles(3, 1)
+    assert cs.tiles[0].chars == [5, 0, 0] and cs.tile_size == 3
+    cs.resize_tiles(2, 2)
+    assert cs.tiles[0].chars == [5, 0, 0, 0]
+    assert len(cs.char_bytes()) == 8 * DEFAULT_CHARS
+    print("model selftest ok")
+    return 0
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(_selftest())
+    print(__doc__)
