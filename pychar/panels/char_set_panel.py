@@ -1,4 +1,4 @@
-"""Right panel, two tabs.  Char Set: every char of the set (256 at the start), zoomable (3x by default); clicking one
+"""Right panel, two tabs.  Char Set: every char of the set (256 at the start), zoomable (7x by default: four across); clicking one
 loads it into the editor.  Shift+click selects a range, Ctrl+click adds / removes one char; Copy / Paste / Delete
 work on the selection.  Add appends an empty char, Insert (button or key) puts one before the current char.  Tile Set:
 the tiles built from the chars (tile_view.py).
@@ -21,7 +21,7 @@ class CharSetPanel(Panel):
     TAB_H = 36                      # the Char Set / Tile Set tabs above
     TABS = (("Char Set", "chars"), ("Tile Set", "tiles"))
     ZOOMS = (1, 2, 3, 4, 5, 6, 7, 8)
-    DEFAULT_ZOOM = 3
+    DEFAULT_ZOOM = 7                # four chars across the panel
     PREVIEW_ZOOM = 4                # the preview's scale: 4 screen pixels per hi-res pixel
     PREVIEW_HEAD = 30               # divider + "Preview" label above the picture
 

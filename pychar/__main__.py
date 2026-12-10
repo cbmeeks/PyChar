@@ -17,7 +17,7 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/color_panel     left:   the 16 colors, the pens, Color Swaps, the palette chooser
   panels/editor_panel    center: the Char Editor (the magnified char or tile), its toolbar and tool columns
   panels/color_menu      the toolbar's Coloring menu: Per Project / Per Tile / Per Char
-  panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (3x default); click one to edit it.
+  panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
                          Below both tabs: the Preview (4x)
 
@@ -29,7 +29,7 @@ C64 rules (multicolor text mode)
   Coloring (CharPad's Matrix Coloring Method): Per Project (one char color for all), Per Tile (each tile's
   own), Per Char (each char's own).  Background and multicolor 1 / 2 are shared by every char.
 
-Mouse: left paints with the active pen, right paints the background; wheel over the editor zooms;
+Mouse: left paints with the active pen, right paints the background; wheel over the editor zooms (Shift+wheel: 1x steps);
        wheel over the char set scrolls it, Ctrl+wheel zooms it (or its - / + buttons).
 Keys:  1-4 pick pen (background, char color, multicolor 1, multicolor 2)   M hi-res/multicolor (char color
        bit 3)   G grid   + / - zoom   [ ] / PgUp PgDn / arrows: other char (Tile Set: other tile)

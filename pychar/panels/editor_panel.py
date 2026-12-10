@@ -444,8 +444,16 @@ class EditorPanel(Panel):
         left = r.x + self.strip_w
         self.canvas = pygame.Rect(left + (r.right - left - w) // 2, top + (r.bottom - top - h) // 2, w, h)
 
-    def step_zoom(self, d: int) -> None:
-        z = max(self.MIN_ZOOM, min(self.max_zoom, self.zoom + d))
+    ZOOM_RATE = 0.2                 # one zoom step: about 20% of the zoom (at least 1x), so the whole range
+                                    # (2x to ~100x for one char) is a few wheel notches, not a hundred
+
+    def step_zoom(self, d: int, fine: bool = False) -> None:
+        """Zoom d steps in (d > 0) or out; fine: 1x per step."""
+        z = self.zoom
+        for _ in range(abs(d)):
+            step = 1 if fine else max(1, round(z * self.ZOOM_RATE))
+            z += step if d > 0 else -step
+        z = max(self.MIN_ZOOM, min(self.max_zoom, z))
         self.zoom = z
         self.at_max = z == self.max_zoom
         self.app.status = f"Zoom {z}x" + ("  (largest)" if self.at_max else "")
@@ -978,7 +986,7 @@ class EditorPanel(Panel):
             step = 1.02 if mods & pygame.KMOD_SHIFT else 1.1
             app.ref.zoom_at(app.view, (lay.px_w, lay.px_h), pos, self.canvas, self.zoom, step ** -d)
             return
-        self.step_zoom(-d)
+        self.step_zoom(-d, fine=bool(mods & pygame.KMOD_SHIFT))     # Shift: 1x per notch
 
     # ---- the reference image ----
 
