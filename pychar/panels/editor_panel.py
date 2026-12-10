@@ -13,12 +13,17 @@ The Image menu (image_menu.py) puts a reference image under the grid to trace (r
 Image; middle drag and Ctrl+wheel move / zoom it at any time.  The Coloring menu (color_menu.py) picks where the char
 color comes from: Per Project, Per Tile or Per Char.
 
-Left of the grid: the drawing tools (grouped under dividers: pens and the airbrush, line, rectangles, circles, fill;
-clicking the selected airbrush again opens a side window with its spray size slider, 4 x 4 to 24 x 24), then the edit
-column (transform.py): scroll (wrapping), flip, rotate, mirror and tuck.  In the Tile Set view they act on the whole
-tile when its chars share one mode, else on the current char.  Rotate, mirror and tuck are folded: clicking one shows
-its buttons in a row to its right.  Rotate's options: Apply to current, or Add as a new copy (a turned copy of the
-char inserted after it, or a new tile after the current tile made of turned copies of its chars).
+Left of the grid: the drawing tools (grouped under dividers: pens and the airbrush, line, rectangles, circles, fill,
+PETSCII; clicking the selected airbrush again opens a side window with its spray size slider, 4 x 4 to 24 x 24),
+then the edit column (transform.py): scroll (wrapping), flip, rotate, mirror and tuck.  In the Tile Set view they act
+on the whole tile when its chars share one mode, else on the current char.  Rotate, mirror and tuck are folded:
+clicking one shows its buttons in a row to its right.  Rotate's options: Apply to current, or Add as a new copy (a
+turned copy of the char inserted after it, or a new tile after the current tile made of turned copies of its chars).
+
+PETSCII opens a window of the C64's own characters (petscii.py: read from VICE's character ROM), both sets: clicking
+one stamps it into the current char, as hi-res in its char color.  With Insert and advance checked, the next char
+(the next cell of the tile in the Tile Set view) is selected after each stamp, to fill a range of chars one click at a
+time.
 
 In the Tile Set view a click makes the char under it current (the colors and mode buttons act on it); Ctrl+click
 does only that, without drawing.
@@ -30,10 +35,10 @@ import random
 
 import pygame
 
-from .. import constants, transform
+from .. import constants, petscii, transform
 from ..constants import ACCENT, BTN_HOT, CHAR_H, CHAR_W, DIM, GRID_LINE, PANEL, TEXT, UI_BG, WARN
 from ..icons import icon
-from ..model import PEN_BG, PEN_MC1, PEN_MC2, Char, CharSet, CharView, COLORING_NAMES
+from ..model import PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2, Char, CharSet, CharView, COLORING_NAMES
 from ..widgets import Button, dim
 from .base import Panel
 from .color_menu import ColorMenu
@@ -63,7 +68,10 @@ class EditorPanel(Panel):
              "circle": ("circle", "Circle: drag the box it fits in, Shift: round (C)"),
              "circlef": ("circlef", "Filled circle: drag the box it fits in, Shift: round (Shift+C)"),
              "fill": ("fill", "Fill (F)")}
-    TOOL_GROUPS = (("draw", "draw2", "air"), ("line",), ("rect", "rectf"), ("circle", "circlef"), ("fill",))
+    TOOL_GROUPS = (("draw", "draw2", "air"), ("line",), ("rect", "rectf"), ("circle", "circlef"), ("fill",),
+                   ("petscii",))
+    PET_TIP = "PETSCII: stamp a C64 character into the char (click to show / hide)"
+    PET_ZOOM, PET_GAP = 3, 4    # the PETSCII window: glyphs at 3x, 4 pixels apart, 16 x 16 of them
     AIR_MIN, AIR_MAX = 4, 24    # the airbrush's spray size in hi-res pixels (square: 4 x 4 to 24 x 24)
     AIR_TRACK = 220             # its size slider's length
     NAMES = {"draw": "pen", "draw2": "thick pen", "air": "airbrush", "line": "line", "rect": "rectangle",
@@ -88,6 +96,13 @@ class EditorPanel(Panel):
         self.changed = False                    # the stroke changed something (one undo step on release)
         self.shape: tuple[tuple[int, int], tuple[int, int]] | None = None  # line / rectangle being dragged
         self.tool_buttons = [Button(label, action) for action, (_, label) in self.TOOLS.items()]
+        self.tool_buttons.append(Button(self.PET_TIP, "petscii"))   # not a tool: it opens the PETSCII window
+        self.pet_set = 0                        # the PETSCII window: the glyph set shown (petscii.SET_NAMES)
+        self.pet_advance = False                # "Insert and advance...": go to the next char after a stamp
+        self.pet_cells: list[tuple[pygame.Rect, int]] = []     # (rect, screen code) of every glyph
+        self.pet_set_buttons = [Button(name, str(k)) for k, name in enumerate(petscii.SET_NAMES)]
+        self.pet_check = pygame.Rect(0, 0, 0, 0)               # the checkbox row
+        self._pet_sheet: tuple[tuple, pygame.Surface] | None = None    # (key, 256 glyphs at 1:1)
         self.edit_groups: list[list[Button]] = []
         self.fold_buttons: dict[str, list[Button]] = {}   # a folded group's buttons, shown when it is open
         for group in transform.GROUPS:
@@ -187,6 +202,9 @@ class EditorPanel(Panel):
         parent = next(b for b in self.edit_buttons + self.tool_buttons if b.action == self.open_fold)
         x, y = parent.rect.right + 14, parent.rect.y
         row = self.fold_buttons.get(self.open_fold, [])
+        if self.open_fold == "petscii":
+            self.layout_petscii(x, y)
+            return
         if self.open_fold == "air":                     # the airbrush's spray size: a label over a slider
             self.air_track = pygame.Rect(x + 10, y + 36, self.AIR_TRACK, 8)
             box = pygame.Rect(x, y, self.AIR_TRACK + 20, 64).inflate(12, 12).move(-6, 0)
@@ -223,6 +241,102 @@ class EditorPanel(Panel):
             self.rot_sep = (self.rot_sep[0] + dx, self.rot_sep[1] + dy, self.rot_sep[2] + dy)
         self.fold_rect = box.move(dx, dy)
 
+    def layout_petscii(self, x: int, y: int) -> None:
+        """The PETSCII window right of its button: the two set buttons, 16 x 16 glyphs, the checkbox row; moved up /
+        left as needed to stay on screen."""
+        cell = CHAR_W * self.PET_ZOOM + self.PET_GAP
+        grid_w = 16 * cell - self.PET_GAP
+        top = y + 4
+        bx = x + 4
+        for b in self.pet_set_buttons:
+            b.rect = pygame.Rect(bx, top, (grid_w - 6) // 2, 30)
+            bx = b.rect.right + 6
+        gy = top + 30 + 12
+        self.pet_cells = [(pygame.Rect(x + 4 + (c % 16) * cell, gy + (c // 16) * cell, cell - self.PET_GAP,
+                                       cell - self.PET_GAP), c) for c in range(256)]
+        self.pet_check = pygame.Rect(x + 4, gy + 16 * cell + 6, grid_w, 26)
+        box = pygame.Rect(x - 6, y - 6, grid_w + 20, self.pet_check.bottom - y + 14)
+        W, H = self.app.screen.get_size()
+        dx, dy = min(0, W - 8 - box.right), min(0, H - 36 - box.bottom)
+        dy = max(dy, self.rect.y + 4 - box.y)                   # never above the panel
+        for b in self.pet_set_buttons:
+            b.rect.move_ip(dx, dy)
+        self.pet_cells = [(r.move(dx, dy), c) for r, c in self.pet_cells]
+        self.pet_check.move_ip(dx, dy)
+        self.fold_rect = box.move(dx, dy)
+
+    def pet_sheet(self) -> pygame.Surface:
+        """The 256 glyphs of the set shown, 1:1 in a 16 x 16 sheet, in the current char's color on the background
+        (as they will stamp: always hi-res)."""
+        app = self.app
+        fg, bg = app.pen_shown_color(PEN_CHAR), app.set.bg
+        key = (self.pet_set, fg, bg, app.pal_gen)
+        if self._pet_sheet is None or self._pet_sheet[0] != key:
+            sheet = pygame.Surface((16 * CHAR_W, 16 * CHAR_H))
+            sheet.fill(constants.C64[bg])
+            ink = constants.C64[fg]
+            for c in range(256):
+                g = petscii.glyph(self.pet_set, c)
+                ox, oy = (c % 16) * CHAR_W, (c // 16) * CHAR_H
+                for y in range(CHAR_H):
+                    for x in range(CHAR_W):
+                        if g[y] >> (7 - x) & 1:
+                            sheet.set_at((ox + x, oy + y), ink)
+            self._pet_sheet = (key, sheet)
+        return self._pet_sheet[1]
+
+    def draw_petscii(self) -> None:
+        app, scr = self.app, self.app.screen
+        for b in self.pet_set_buttons:
+            app.draw_button(b, int(b.action) == self.pet_set)
+        sheet = self.pet_sheet()
+        mouse = pygame.mouse.get_pos()
+        hot = None
+        for r, c in self.pet_cells:
+            src = pygame.Rect((c % 16) * CHAR_W, (c // 16) * CHAR_H, CHAR_W, CHAR_H)
+            scr.blit(pygame.transform.scale(sheet.subsurface(src), r.size), r)
+            pygame.draw.rect(scr, GRID_LINE, r.inflate(2, 2), 1)          # each glyph framed: they never run together
+            if r.inflate(self.PET_GAP, self.PET_GAP).collidepoint(mouse):
+                hot = (r, c)
+        if hot is not None:
+            pygame.draw.rect(scr, ACCENT, hot[0].inflate(4, 4), 2)
+        ck = self.pet_check
+        box = pygame.Rect(ck.x + 2, ck.centery - 8, 16, 16)
+        if ck.collidepoint(mouse):
+            pygame.draw.rect(scr, BTN_HOT, ck, border_radius=4)
+        pygame.draw.rect(scr, TEXT, box, 1, border_radius=3)
+        if self.pet_advance:
+            pygame.draw.lines(scr, ACCENT, False, [(box.x + 3, box.centery), (box.x + 7, box.bottom - 4),
+                                                   (box.right - 3, box.y + 3)], 3)
+        app.text("Insert and advance...", (box.right + 10, ck.centery - app.font.get_height() // 2),
+                 TEXT if self.pet_advance else DIM)
+        what = f"char {app.cur}"
+        if hot is not None:
+            c = hot[1]
+            self.hint = (f"PETSCII {petscii.SET_NAMES[self.pet_set].lower()}: screen code ${c:02X} ({c})   click: "
+                         f"stamp into {what}" + (", then go to the next char" if self.pet_advance else ""))
+        elif ck.collidepoint(mouse):
+            self.hint = ("Insert and advance: after each stamp the next char is selected, to fill a range of chars "
+                         "one click at a time")
+        elif self.fold_rect.collidepoint(mouse):
+            self.hint = f"PETSCII: click a character to stamp it into {what} (as hi-res, in its char color)"
+
+    def petscii_click(self, pos) -> None:
+        for b in self.pet_set_buttons:
+            if b.rect.collidepoint(pos):
+                self.pet_set = int(b.action)
+                self.app.status = f"PETSCII: {petscii.SET_NAMES[self.pet_set].lower()}"
+                return
+        if self.pet_check.collidepoint(pos):
+            self.pet_advance = not self.pet_advance
+            self.app.status = ("Insert and advance: on (each stamp moves to the next char)" if self.pet_advance
+                               else "Insert and advance: off")
+            return
+        for r, c in self.pet_cells:
+            if r.inflate(self.PET_GAP, self.PET_GAP).collidepoint(pos):
+                self.app.stamp_petscii(self.pet_set, c, self.pet_advance)
+                return
+
     def fold_outside(self, pos) -> None:
         """A click anywhere but the open folded group (or its own button, which toggles it) folds it away."""
         if self.open_fold is None or self.fold_rect.collidepoint(pos):
@@ -246,6 +360,9 @@ class EditorPanel(Panel):
         app, scr = self.app, self.app.screen
         pygame.draw.rect(scr, PANEL, self.fold_rect, border_radius=7)
         pygame.draw.rect(scr, GRID_LINE, self.fold_rect, 1, border_radius=7)
+        if self.open_fold == "petscii":
+            self.draw_petscii()
+            return
         if self.open_fold == "air":
             t = self.air_track
             app.text(f"Spray size  {self.air_w} x {self.air_h}", (t.x, self.fold_rect.y + 10), TEXT)
@@ -327,8 +444,16 @@ class EditorPanel(Panel):
         left = r.x + self.strip_w
         self.canvas = pygame.Rect(left + (r.right - left - w) // 2, top + (r.bottom - top - h) // 2, w, h)
 
-    def step_zoom(self, d: int) -> None:
-        z = max(self.MIN_ZOOM, min(self.max_zoom, self.zoom + d))
+    ZOOM_RATE = 0.2                 # one zoom step: about 20% of the zoom (at least 1x), so the whole range
+                                    # (2x to ~100x for one char) is a few wheel notches, not a hundred
+
+    def step_zoom(self, d: int, fine: bool = False) -> None:
+        """Zoom d steps in (d > 0) or out; fine: 1x per step."""
+        z = self.zoom
+        for _ in range(abs(d)):
+            step = 1 if fine else max(1, round(z * self.ZOOM_RATE))
+            z += step if d > 0 else -step
+        z = max(self.MIN_ZOOM, min(self.max_zoom, z))
         self.zoom = z
         self.at_max = z == self.max_zoom
         self.app.status = f"Zoom {z}x" + ("  (largest)" if self.at_max else "")
@@ -343,6 +468,15 @@ class EditorPanel(Panel):
             else:
                 app.set_tool("air")
                 self.open_fold = "air"
+            self.layout_strip()
+        elif action == "petscii":
+            if self.open_fold == "petscii":
+                self.open_fold = None
+            elif petscii.available():
+                self.open_fold = "petscii"
+                app.status = "PETSCII: click a character to stamp it into the char"
+            else:
+                app.warn(petscii.missing_message())
             self.layout_strip()
         elif action in self.TOOLS:
             app.set_tool(action)
@@ -516,8 +650,9 @@ class EditorPanel(Panel):
         pygame.draw.rect(scr, PANEL, strip)
         pygame.draw.line(scr, UI_BG, (strip.x + self.STRIP_W, strip.y), (strip.x + self.STRIP_W, strip.bottom - 1))
         for b in self.tool_buttons:
-            active = b.action == app.tool
-            app.draw_icon_button(b, icon(self.TOOLS[b.action][0], active), active)
+            active = b.action == app.tool or b.action == self.open_fold == "petscii"
+            app.draw_icon_button(b, icon(self.TOOLS[b.action][0] if b.action in self.TOOLS else b.action, active),
+                                 active)
         for x0, x1, y in self.tool_dividers:
             pygame.draw.line(scr, GRID_LINE, (x0, y), (x1, y))
         for b in self.edit_buttons:
@@ -570,8 +705,10 @@ class EditorPanel(Panel):
             y = cv.y + sy * CHAR_H * z
             pygame.draw.line(scr, edge, (cv.x, y), (cv.right - 1, y), 2)
         if tiles:                                               # the char the colors and mode buttons act on
+            k0 = app.tile_slot
+            known = 0 <= k0 < len(lay.slots) and lay.slots[k0] == app.cur
             for k_, i in enumerate(lay.slots):
-                if i == app.cur:
+                if (k_ == k0) if known else (i == app.cur):
                     pygame.draw.rect(scr, WARN, self.slot_rect(lay, k_), 2)
         if self.shape is not None and self.stroke is not None:  # the shape being dragged, drawn when released
             for gx, gy in self.shape_cells(*self.shape):
@@ -701,6 +838,10 @@ class EditorPanel(Panel):
                 self.air_drag = True
                 self.air_slide(pos[0])
                 return
+            if self.open_fold == "petscii":
+                if button == 1:
+                    self.petscii_click(pos)
+                return
             for b in self.fold_shown:
                 if button == 1 and b.rect.collidepoint(pos):
                     self.fold_action(b.action)
@@ -727,6 +868,7 @@ class EditorPanel(Panel):
         app = self.app
         if app.view == "tiles":
             app.focus(hit[0])                                   # the colors / mode buttons now act on this char
+            app.tile_slot = (cell[1] // CHAR_H) * lay.w + (cell[0] * lay.unit) // CHAR_W   # (PETSCII advance)
             if pygame.key.get_mods() & pygame.KMOD_CTRL:        # Ctrl+click only picks the char, never paints
                 app.status = f"Char {hit[0]} selected"
                 return
@@ -844,7 +986,7 @@ class EditorPanel(Panel):
             step = 1.02 if mods & pygame.KMOD_SHIFT else 1.1
             app.ref.zoom_at(app.view, (lay.px_w, lay.px_h), pos, self.canvas, self.zoom, step ** -d)
             return
-        self.step_zoom(-d)
+        self.step_zoom(-d, fine=bool(mods & pygame.KMOD_SHIFT))     # Shift: 1x per notch
 
     # ---- the reference image ----
 

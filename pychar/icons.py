@@ -395,8 +395,27 @@ EDIT_GRIDS = {"scroll_left": SCROLL_LEFT, "scroll_right": _mirror(SCROLL_LEFT), 
               "mirror_y": MIRROR_Y, "tuck_right": TUCK_RIGHT, "tuck_left": _mirror(TUCK_RIGHT), "tuck_top": TUCK_TOP,
               "tuck_bottom": TUCK_TOP[::-1], "tuck": TUCK, "mirror": MIRROR, "rotate": ROTATE}
 
+PETSCII = [                     # four PETSCII characters: club, heart / spade, diamond
+    "..ppp....pp.pp..",
+    "..ppp...ppppppp.",
+    "pp.p.pp.ppppppp.",
+    "ppppppp.ppppppp.",
+    "pp.p.pp..ppppp..",
+    "...p......ppp...",
+    "..ppp......p....",
+    "................",
+    "...p.......p....",
+    "..ppp.....ppp...",
+    ".ppppp...ppppp..",
+    "ppppppp.ppppppp.",
+    "ppppppp..ppppp..",
+    "...p......ppp...",
+    "..ppp......p....",
+    "................",
+]
+
 GRIDS = {"pen": PEN, "pen2": PEN2, "air": AIR, "line": LINE, "rect": RECT, "rectf": RECTF, "circle": CIRCLE,
-         "circlef": CIRCLEF, "fill": FILL, "play": PLAY, "pause": PAUSE, "stop": STOP, **EDIT_GRIDS}
+         "circlef": CIRCLEF, "fill": FILL, "petscii": PETSCII, "play": PLAY, "pause": PAUSE, "stop": STOP, **EDIT_GRIDS}
 
 COLORS = {
     "#": (20, 20, 26),
