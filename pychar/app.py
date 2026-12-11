@@ -9,8 +9,8 @@ import pygame
 
 from . import charpad, constants, export, filedialog, palette, petscii, project
 from .appicon import make_icon
-from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DIM, GRID_LINE,
-                        MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
+from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DEFAULT_MAP,
+                        DEFAULT_SCREEN, DIM, GRID_LINE, MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
 from .history import History
 from .icons import chevron
 from .model import (COLORING_NAMES, PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2, PEN_NAMES, Char, CharSet, CharView, Tile,
@@ -1027,7 +1027,8 @@ class App:
             self.warn(info)
             return info
         what = f"{path.name} ({info})"
-        self.choose(f"Import {what}.  Make it a new project, or add its chars (and tiles) to the end of this one?",
+        self.choose(f"Import {what}.  Make it a new project (with its map), or add its chars (and tiles) to the end "
+                    f"of this one (its map is left out: this project's map stays)?",
                     [("New project", lambda: self.unsaved_then("Start a new project",
                                                                lambda: self.import_new(cs, path.name))),
                      ("Append", lambda: self.import_append(cs, path.name)), ("Cancel", None)])
@@ -1038,7 +1039,16 @@ class App:
         cs.palette = self.set.palette                   # keep showing the palette in use
         cs.path = None
         self.replace_set(cs, f"Imported {name} as a new project: {plural(len(cs.chars), 'char')}, "
-                             f"{plural(len(cs.tiles), 'tile')} (not saved yet)")
+                             f"{plural(len(cs.tiles), 'tile')}{self.imported_map(cs)} (not saved yet)")
+
+    @staticmethod
+    def imported_map(cs: CharSet) -> str:
+        """How an imported set's map is described: in the Map Editor's tile map, or as its screen (a char map)."""
+        if any(cs.tilemap) or (cs.tiles and (cs.map_w, cs.map_h) != DEFAULT_MAP):
+            return f", the {cs.map_w}x{cs.map_h} tile map"
+        if any(cs.screen) or (cs.screen_w, cs.screen_h) != DEFAULT_SCREEN:
+            return f", the {cs.screen_w}x{cs.screen_h} map as the screen"
+        return ""
 
     def import_append(self, cs: CharSet, name: str) -> None:
         """The imported chars after this set's, each in the color it showed in the import; its tiles too when this

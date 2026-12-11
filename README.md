@@ -23,18 +23,22 @@ including the "82" files CharPad 3.0 wrote as version 8). PyChar takes everythin
 
 - the chars, their materials (as attributes), the char / tile / project colors and the coloring method;
 - background, multicolor 1 and multicolor 2;
-- the tiles and their size.
+- the tiles and their size;
+- the map. A tile map becomes the Map Editor's tile map; a char map (from a project without tiles) becomes its
+  screen.
 
-The map, tile names and tags, and $D024 are left out. A set holds at most 256 chars and 256 tiles of up to 8 x 8,
-so anything beyond that is cut (the import says what). PyChar shows chars the way multicolor text mode does, so a
+Tile names and tags, and $D024, are left out. A set holds at most 256 chars and 256 tiles of up to 8 x 8, and a map
+at most 1024 cells a side and 65536 in all, so anything beyond that is cut (the import says what; a map cell
+showing a char or tile that was cut shows 0). PyChar shows chars the way multicolor text mode does, so a
 hi-res or ECM project's colors 8-15 show as 0-7, and the bitmap modes' colors are approximated.
 
 After reading the file, Import asks:
 
-- **New project**: the import replaces the open set (asking first about unsaved changes). It has no file yet, so
-  Save asks for a new `.pychar`.
+- **New project**: the import, map included, replaces the open set (asking first about unsaved changes). It has no
+  file yet, so Save asks for a new `.pychar`.
 - **Append**: its chars go after this set's, each in the color it showed in CharPad. Its tiles come too if this set
-  has no tiles (it takes their size) or the same tile size. This set's coloring and colors stay. One undo step.
+  has no tiles (it takes their size) or the same tile size. Its map is left out: this set's screen and tile map
+  stay, as do its coloring and colors. One undo step.
 - **Cancel**.
 
 The `.ctm` file is only read: Import never writes it, or anything next to it. The import dialog remembers its own
