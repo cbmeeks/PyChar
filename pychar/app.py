@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pygame
 
-from . import charpad, constants, filedialog, palette, petscii, project
+from . import charpad, constants, export, filedialog, palette, petscii, project
 from .appicon import make_icon
 from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DIM, GRID_LINE,
                         MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
@@ -23,7 +23,7 @@ from .panels.editor_panel import EditorPanel
 from .reference import Reference
 from .widgets import Button, TextEdit
 
-LATER = {"export", "compress"}     # top bar buttons not working yet (grayed)
+LATER = {"compress"}     # top bar buttons not working yet (grayed)
 DEFAULT_FILE = "chars.pychar"
 
 
@@ -990,6 +990,51 @@ class App:
         self.select(first)
         self.status = f"Appended {name}: {plural(n, 'char')} as chars {first}-{first + n - 1}{note}"
 
+    @property
+    def last_export_dir(self) -> Path:
+        """The folder of the last C64 export (its own: not the project, import, image or GIF folders)."""
+        return self.history.folder("bin_export_dir", self.set.path.parent if self.set.path else self.last_dir)
+
+    @last_export_dir.setter
+    def last_export_dir(self, folder: Path) -> None:
+        self.history.remember("bin_export_dir", folder)
+
+    def export(self) -> None:
+        """Export for the C64 (export.py): CharPad-style .bin files, named after the file picked in the dialog."""
+        name = self.set.path.stem if self.set.path else "untitled"
+        start = self.last_export_dir / f"{name}{export.CHARS}.bin"
+        self.ask_file(lambda: filedialog.ask_save("Export for the C64 (CharPad-style .bin files)", start,
+                                                  filedialog.BIN_FILTERS),
+                      self.export_to,
+                      lambda: self.prompt("Export for the C64: the chars file (the others go next to it)", str(start),
+                                          lambda t: self.export_to(self.resolve(t, ext=False)) if t
+                                          else "Enter a file name"))
+
+    def export_to(self, chosen: Path) -> str | None:
+        folder, name = Path(chosen).parent, export.project_name(chosen)
+        files = export.file_names(name, self.set)
+
+        def write() -> None:
+            err = export.write(self.set, folder, name)
+            if err:
+                self.warn(err)
+                return
+            self.last_export_dir = folder
+            self.status = (f"Exported {plural(len(self.set.chars), 'char')} and {plural(len(self.set.tiles), 'tile')} "
+                           f'to {folder} as "{name} - PyChar*.bin" ({len(files)} files)')
+
+        if not folder.is_dir():
+            msg = f"Not exported: {folder} is not a folder"
+            self.warn(msg)
+            return msg
+        there = [f for f in files if (folder / f).exists()]
+        if there:
+            self.confirm([f"{len(there)} of the export files already exist in {folder} ({', '.join(there)}).  "
+                          "Replace them?"], write)
+        else:
+            write()
+        return None
+
     def update_caption(self) -> None:
         name = self.set.path.name if self.set.path else "untitled"
         pygame.display.set_caption(f"PyChar - {name}{' *' if self.dirty else ''}")
@@ -1026,6 +1071,8 @@ class App:
             self.unsaved_then("Open another char set", self.open)
         elif action == "import":
             self.import_file()
+        elif action == "export":
+            self.export()
         elif action == "save":
             self.save()
         elif action == "save_as":

@@ -4,8 +4,7 @@ A Commodore 64 character set and tile editor written in Python with PyGame, in t
 PySprite's sibling and uses the same layout: the colors and pens on the left, the Char Editor in the middle (with
 the same two tool columns), and the Char Set / Tile Set on the right.
 
-New, Open, Import, Save, Save As, Undo, Redo and Exit work. Export and Compress are grayed out until a later
-version.
+New, Open, Import, Save, Save As, Export, Undo, Redo and Exit work. Compress is grayed out until a later version.
 
 ## Running
 
@@ -40,6 +39,24 @@ After reading the file, Import asks:
 
 The `.ctm` file is only read: Import never writes it, or anything next to it. The import dialog remembers its own
 folder, separate from the project folder.
+
+## Exporting for the C64
+
+Export writes raw binary files (no load address) laid out exactly like CharPad's binary exports, so a game that
+loads CharPad's files only needs the new names. Pick any file name in the dialog: the project name is taken from
+it (`Ship - PyChars.bin` or just `Ship` both give `Ship`), and every file goes into that folder. Export asks before
+replacing files, and remembers its folder separately from the project, import and image folders.
+
+| File                                  | CharPad's name     | Contents                                                       |
+|---------------------------------------|--------------------|----------------------------------------------------------------|
+| `<Name> - PyChars.bin`                | `Chars`            | 8 bytes a char, top pixel row first                            |
+| `<Name> - PyCharAttributes_L1.bin`    | `CharAttribs_L1`   | 1 byte a char, `MMMM:CCCC`: the attribute, then the char's color RAM value under Per Char coloring (else 0) |
+| `<Name> - PyCharTiles.bin`            | `Tiles`            | W x H bytes a tile, top-left first, each a char number (0 bytes when there are no tiles) |
+| `<Name> - PyCharTileAttributes_L1.bin`| `TileAttribs_L1`   | Per Tile coloring only: 1 byte a tile, the tile's color        |
+| `<Name> - PyCharMap(20x12).bin`       | `Map (20x12)`      | W x H bytes in tiles, top-left first. Maps come later: for now 240 zero bytes |
+
+Checked against CharPad's own exports of the same projects: the chars, attributes and tiles are byte for byte the
+same.
 
 ## Attributes
 
@@ -150,4 +167,5 @@ animation shows asks first, then removes those frames.
     python3 -m pychar.gif --selftest
     python3 -m pychar.project --selftest
     python3 -m pychar.history --selftest
+    python3 -m pychar.export --selftest
     python3 -m pychar.charpad --selftest [folders...]    # also reads every .ctm in the folders

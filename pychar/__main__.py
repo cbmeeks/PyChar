@@ -4,14 +4,15 @@ Run:  ./pychar.sh [file.pychar]      or      python3 -m pychar [file.pychar]
       (a file that doesn't exist yet starts a new char set that saves there)
 Desktop launcher and icon:  python3 -m pychar.install_desktop   (--uninstall removes them)
 
-New, Open, Import (CharPad .ctm), Save, Save As, Undo, Redo and Exit work; Export and Compress are shown grayed out
-until a later version.
+New, Open, Import (CharPad .ctm), Save, Save As, Export (CharPad-style .bin), Undo, Redo and Exit work; Compress is
+shown grayed out until a later version.
 
 Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one class per panel)
   app.py                 window, top bar, status bar, event dispatch, modals, undo, char and tile operations
   model.py               Char / Tile / CharSet (VIC-II char data), coloring methods, rendering
   project.py             the .pychar project file (a ZIP: project.json + chars.bin, see its docstring)
   charpad.py             Import: reading CharPad projects (.ctm, format versions 1-9), read only
+  export.py              Export: the .bin files for a game, in CharPad's export layouts
   history.py             folders and settings remembered between runs (history.json next to the app)
   appicon.py             the icon, drawn in code;  install_desktop.py: the desktop launcher
   petscii.py             PETSCII glyphs, read from VICE's C64 character ROM
@@ -83,12 +84,18 @@ Import (top bar, Ctrl+I): a CharPad project (.ctm, CharPad 1.0 to 3.x: format ve
        asks for a .pychar), or Append (its chars after this set's, in the colors they showed; its tiles too when
        this set has none or the same tile size; one undo step), or Cancel.  The .ctm is only read, never written.
        The import dialog remembers its own folder (history.json).
+Export (top bar): raw .bin files in CharPad's export layouts, so a game loading CharPad's files only needs the new
+       names: "<Name> - PyChars.bin" (8 bytes a char), "- PyCharAttributes_L1.bin" (1 byte a char, MMMM:CCCC),
+       "- PyCharTiles.bin" (W x H bytes a tile; empty without tiles), "- PyCharTileAttributes_L1.bin" (Per Tile
+       coloring only: 1 byte a tile, its color), "- PyCharMap(20x12).bin" (maps come later: 240 zero bytes).
+       <Name> comes from the file picked in the dialog; asks before replacing; the folder is remembered.
 Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.
 
 Self tests:  python3 -m pychar.model --selftest    python3 -m pychar.transform --selftest
              python3 -m pychar.project --selftest  python3 -m pychar.history --selftest
              python3 -m pychar.petscii --selftest      python3 -m pychar.gif --selftest
+             python3 -m pychar.export --selftest
              python3 -m pychar.charpad --selftest [folders...]   (also reads every .ctm in the folders)
 """
 from __future__ import annotations

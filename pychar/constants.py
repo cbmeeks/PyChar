@@ -27,6 +27,7 @@ DEFAULT_BG = 0               # background ($D021): black
 DEFAULT_MC1 = 5              # $D022: green
 DEFAULT_MC2 = 8              # $D023: orange
 UNDO_LEVELS = 200
+DEFAULT_MAP = (20, 12)       # the map size in tiles (maps come later: Export writes an empty map this size)
 
 # UI theme (the World Builder's, as PySprite)
 UI_BG = (28, 28, 34)
