@@ -9,8 +9,9 @@ names.  <Name> is the project name.
                                           each a char number (0 bytes when the set has no tiles)
   <Name> - PyCharTileAttributes_L1.bin    CharPad "TileAttribs_L1", only under Per Tile coloring: 1 byte a tile,
                                           high nybble 0, low nybble the tile's color RAM value
-  <Name> - PyCharMap(WxH).bin             CharPad "Map": W x H bytes, each a tile number, byte 0 = top left; W and
-                                          H in tiles.  Tile maps come later: for now W x H zero bytes (20 x 12)
+  <Name> - PyCharMap(WxH).bin             CharPad "Map": the Map Editor's tile map, W x H bytes, each a tile
+                                          number, byte 0 = top left; W and H in tiles (an animated cell: its
+                                          animation's first frame, as in the screen file)
   <Name> - PyCharScreen(WxH).bin          The Map Editor's screen: W x H bytes, each a char number, byte 0 = top
                                           left; W and H in chars.  CharPad's "Map" layout for 1 x 1 tiles (CharPad
                                           exports either this or a tile map; PyChar writes both)
@@ -24,7 +25,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .constants import DEFAULT_MAP
 from .model import CharSet
 
 CHARS, ATTRIBS, TILES, TILE_ATTRIBS = " - PyChars", " - PyCharAttributes_L1", " - PyCharTiles", " - PyCharTileAttributes_L1"
@@ -45,7 +45,7 @@ def suffixes(cs: CharSet) -> list[str]:
     out = [CHARS, ATTRIBS, TILES]
     if cs.coloring == "tile":
         out.append(TILE_ATTRIBS)
-    return out + [map_suffix(*DEFAULT_MAP), screen_suffix(cs.screen_w, cs.screen_h)]
+    return out + [map_suffix(cs.map_w, cs.map_h), screen_suffix(cs.screen_w, cs.screen_h)]
 
 
 def file_names(name: str, cs: CharSet) -> list[str]:
@@ -77,9 +77,8 @@ def build(cs: CharSet) -> dict[str, bytes]:
            TILES: b"".join(bytes(t.chars) for t in cs.tiles)}
     if cs.coloring == "tile":
         out[TILE_ATTRIBS] = bytes(t.color & 15 for t in cs.tiles)
-    w, h = DEFAULT_MAP
-    out[map_suffix(w, h)] = bytes(w * h)
-    out[screen_suffix(cs.screen_w, cs.screen_h)] = bytes(cs.screen)
+    out[map_suffix(cs.map_w, cs.map_h)] = cs.shown_cells("tilemap")
+    out[screen_suffix(cs.screen_w, cs.screen_h)] = cs.shown_cells("screen")
     return out
 
 
@@ -123,11 +122,17 @@ def _selftest() -> int:
     cs.coloring = "tile"
     cs.resize_screen(3, 2)
     cs.screen[:] = bytes([1, 2, 3, 3, 2, 1])
+    cs.resize_map(2, 2)
+    cs.tilemap[:] = bytes([1, 0, 0, 1])
+    from .model import Animation
+    cs.anims = [Animation("blink", "char", [3, 1])]
+    cs.screen_anim[0] = 1                                   # an animated cell: its first frame is exported
     out = build(cs)
-    assert out[" - PyCharScreen(3x2)"] == bytes([1, 2, 3, 3, 2, 1])
+    assert out[" - PyCharMap(2x2)"] == bytes([1, 0, 0, 1])
+    assert out[" - PyCharScreen(3x2)"] == bytes([3, 2, 3, 3, 2, 1])
     assert out[TILES] == bytes([0, 1, 2, 3, 3, 3, 1, 0]) and out[TILE_ATTRIBS] == bytes([10, 4])
     assert file_names("Ship", cs) == ["Ship - PyChars.bin", "Ship - PyCharAttributes_L1.bin", "Ship - PyCharTiles.bin",
-                                      "Ship - PyCharTileAttributes_L1.bin", "Ship - PyCharMap(20x12).bin",
+                                      "Ship - PyCharTileAttributes_L1.bin", "Ship - PyCharMap(2x2).bin",
                                       "Ship - PyCharScreen(3x2).bin"]
     for f in file_names("Ship 2", cs) + ["Ship 2.bin", "Ship 2"]:
         assert project_name(Path("/x") / f) == "Ship 2", f

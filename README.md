@@ -53,10 +53,10 @@ replacing files, and remembers its folder separately from the project, import an
 | `<Name> - PyCharAttributes_L1.bin`    | `CharAttribs_L1`   | 1 byte a char, `MMMM:CCCC`: the attribute, then the char's color RAM value under Per Char coloring (else 0) |
 | `<Name> - PyCharTiles.bin`            | `Tiles`            | W x H bytes a tile, top-left first, each a char number (0 bytes when there are no tiles) |
 | `<Name> - PyCharTileAttributes_L1.bin`| `TileAttribs_L1`   | Per Tile coloring only: 1 byte a tile, the tile's color        |
-| `<Name> - PyCharMap(20x12).bin`       | `Map (20x12)`      | W x H bytes in tiles, top-left first. Tile maps come later: for now 240 zero bytes |
+| `<Name> - PyCharMap(20x12).bin`       | `Map (20x12)`      | The Map Editor's tile map: W x H bytes in tiles, top-left first, each a tile number |
 | `<Name> - PyCharScreen(40x25).bin`    | `Map` (1x1 tiles)  | The Map Editor's screen: W x H bytes in chars, top-left first, each a char number |
 
-CharPad exports either a screen map (one char a cell) or a tile map; PyChar writes both. The screen file's name
+CharPad exports either a screen map (one char a cell) or a tile map; PyChar writes both. Each map file's name
 carries its size.
 
 Checked against CharPad's own exports of the same projects: the chars, attributes and tiles are byte for byte the
@@ -86,9 +86,11 @@ A `.pychar` file is a ZIP archive, like PySprite's `.pysprite`:
 | Entry          | Holds                                                                                        |
 |----------------|----------------------------------------------------------------------------------------------|
 | `mimetype`     | `application/x-pychar` (first, uncompressed)                                                 |
-| `project.json` | palette, background / multicolor 1 / 2, the coloring method and project color, the tile size, each char's color and attribute, the tiles (chars and color; only when there are any), the animations and playback settings, the screen size |
+| `project.json` | palette, background / multicolor 1 / 2, the coloring method and project color, the tile size, each char's color and attribute, the tiles (chars and color; only when there are any), the animations and playback settings, the screen and tile map sizes |
 | `chars.bin`    | the chars as the C64 keeps them: 8 bytes each                                                |
 | `screen.bin`   | the Map Editor's screen: W x H bytes, row by row, each a char number (its size is in `project.json`) |
+| `tilemap.bin`  | the Map Editor's tile map: W x H bytes, row by row, each a tile number (its size is in `project.json`) |
+| `screen_anims.bin`, `tilemap_anims.bin` | which cells play an animation: W x H bytes each, 0 = static, k + 1 = animation k |
 
 Saving writes a temporary file first, so a failed save leaves the old file intact, and never overwrites a file
 that is not a PyChar project. Files from a newer PyChar (a higher format version) are refused.
@@ -148,7 +150,9 @@ not include the ROM. `PYCHAR_CHARGEN=/path/to/chargen` uses another copy.
 ## Map Editor
 
 The **Char Editor** / **Map Editor** / **Anim Set** buttons in the editor's toolbar switch the center of the window.
-The Map Editor has two tabs: **Screen Editor** and **Tile Map Editor** (the tile map comes in a later version).
+The Map Editor has two tabs: **Screen Editor** and **Tile Map Editor**. Each has its own size, zoom and scroll.
+
+### Screen Editor
 
 The Screen Editor paints with whole chars instead of pixels, on a screen of W x H chars (40 x 25 by default):
 
@@ -169,6 +173,37 @@ The Screen Editor paints with whole chars instead of pixels, on a screen of W x 
 
 The screen is saved with the project and undone with everything else. Deleting a char the screen shows asks first;
 those cells then show char 0.
+
+The header also shows the screen's size in bytes (one byte a cell, as exported), in decimal and hex.
+
+### Tile Map Editor
+
+The Tile Map Editor works the same way, but paints tiles on a map of W x H tiles (20 x 12 by default):
+
+- The brush is the current tile. Picking the tab switches the right panel to the Tile Set, where you pick it.
+- Left button paints, right button erases (tile 0). The same tools work, one tile per cell.
+- Width / Height resize the map like the screen (padded with tile 0), with the same limits.
+- **Grid** shows a line at every tile edge.
+- Until the set has tiles there is nothing to paint with, and the map says so.
+
+The tile map is saved with the project and undone with everything else. Inserting or deleting tiles keeps the map
+showing the same tiles. Deleting a tile the map shows asks first; those cells then show tile 0. Changing the tile
+size keeps the map's tile numbers.
+
+### Painting with animations
+
+Both tabs can paint with the animations made in the Anim Set: char animations on the screen, tile animations on the
+tile map.
+
+- The **film strip** button, under its own divider at the bottom of the tools, opens the list of the tab's
+  animations. Pick one to paint with it; every tool works, one cell at a time. Picking a char or tile in the right
+  panel, or the same animation again, goes back to painting with that.
+- **Play** and **Stop**, left of the zoom at the top, run every animated cell at the project's playback settings (the
+  Anim Set's NTSC / PAL clock, timer and Ping-Pong). Stopped, animated cells show their first frame, marked with a
+  small triangle in the corner.
+- An animated cell is saved with its link to the animation. Export writes its first frame, so the `.bin` files stay
+  plain CharPad layouts.
+- Deleting an animation (it asks first when cells use it) leaves those cells showing its first frame.
 
 ## Anim Set
 

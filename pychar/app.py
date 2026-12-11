@@ -61,7 +61,8 @@ class App:
                                             # that the colors and the mode buttons act on)
         self.view = "chars"                 # the right panel's tab: "chars" (Char Set) or "tiles" (Tile Set)
         self.workspace = "char"             # the center: "char" (Char Editor), "map" (Map Editor) or "anim" (Anim Set)
-        self.map_tab = "screen"             # the Map Editor's tab: "screen" (Screen Editor) or "tilemap" (later)
+        self.map_tab = "screen"             # the Map Editor's tab: "screen" (Screen Editor) or "tilemap" (Tile Map)
+        self.map_anim: dict[str, int | None] = {"screen": None, "tilemap": None}    # the animation painted with
         self.tile = 0                       # the current tile (when there are any)
         self.tile_slot = 0                  # the cell of the current tile the current char was picked in (a char
                                             # can fill several cells): where PETSCII's Insert and advance goes on
@@ -161,6 +162,7 @@ class App:
         self.cur = min(self.cur, len(self.set.chars) - 1)
         self.tile = max(0, min(self.tile, len(self.set.tiles) - 1))
         self.selected, self.anchor = {self.cur}, self.cur
+        self.map_anim = {k: (v if v is not None and v < len(self.set.anims) else None) for k, v in self.map_anim.items()}
         self.clear_caches()
         self.rev += 1
         self.dirty = True
@@ -193,8 +195,8 @@ class App:
                            "pauses, Esc stops")
         elif ws == "map":
             self.editor.layout_strip()
-            self.status = ("Map Editor: paint with the current char (on the Tile Set tab: the current tile), right "
-                           "button erases;  wheel zooms, middle drag pans")
+            self.status = ("Map Editor: paint with the current char / tile, right button erases;  wheel zooms, "
+                           "middle drag pans")
         else:
             self.status = "Char Editor"
 
@@ -254,6 +256,12 @@ class App:
             if self.set.tiles:                      # its first cell in the tile (the editor's click says which)
                 chars = self.set.tiles[self.tile].chars
                 self.tile_slot = chars.index(i) if i in chars else 0
+
+    def brush_picked(self) -> None:
+        """The user picked a char / tile in the right panel: in the Map Editor, paint with it again (not with an
+        animation)."""
+        if self.workspace == "map" and self.map_anim[self.map_tab] is not None:
+            self.map_anim[self.map_tab] = None
 
     def select(self, i: int) -> None:
         self.cur = max(0, min(len(self.set.chars) - 1, i))
@@ -463,6 +471,31 @@ class App:
         self.mark()
         self.status = "Screen cleared: every cell char 0  (Ctrl+Z undoes)"
 
+    def resize_map(self, w: int, h: int) -> None:
+        """A new tile map size: the right / bottom are cut, or padded with tile 0.  One undo step."""
+        cs = self.set
+        ow, oh = cs.map_w, cs.map_h
+        if (w, h) == (ow, oh):
+            return
+        cs.resize_map(w, h)
+        self.mark()
+        how = []
+        if w != ow:
+            how.append(f"{'cut' if w < ow else 'padded'} on the right")
+        if h != oh:
+            how.append(f"{'cut' if h < oh else 'padded'} at the bottom")
+        self.status = f"Tile map {ow}x{oh} -> {w}x{h}: {' and '.join(how)}  (Ctrl+Z undoes)"
+
+    def clear_map(self) -> None:
+        """Every tile map cell back to tile 0.  One undo step."""
+        cs = self.set
+        if not any(cs.tilemap):
+            self.status = "The tile map is already empty (every cell tile 0)"
+            return
+        cs.tilemap[:] = bytes(len(cs.tilemap))
+        self.mark()
+        self.status = "Tile map cleared: every cell tile 0  (Ctrl+Z undoes)"
+
     # ---- tiles ----
 
     def new_tile_chars(self) -> tuple[list[int], str]:
@@ -490,6 +523,8 @@ class App:
         color = cs.tiles[self.tile].color if cs.tiles else cs.color
         cs.tiles.insert(at, Tile(chars, color))
         cs.remap_tile_frames(lambda t: t + 1 if t >= at else t)     # tile animations keep their tiles
+        old = len(cs.tiles) - 1                                     # and so does the tile map (its cells only
+        cs.remap_map_tiles(lambda t: t + 1 if at <= t < old else t)  # point at real tiles once there are any)
         self._tile_pics.clear()
         if self.view != "tiles":
             self.view = "tiles"
@@ -514,6 +549,7 @@ class App:
         at = self.tile + 1
         cs.tiles.insert(at, Tile(list(range(first, first + len(copies))), cs.tiles[self.tile].color))
         cs.remap_tile_frames(lambda t: t + 1 if t >= at else t)
+        cs.remap_map_tiles(lambda t: t + 1 if at <= t < len(cs.tiles) - 1 else t)
         self.clear_caches()
         self.tile = at
         self.focus(first)
@@ -552,11 +588,15 @@ class App:
         cs = self.set
         if not cs.tiles:
             return
-        shown = cs.tile_anims_using([self.tile])
-        if shown:
-            self.confirm([f"Delete tile {self.tile}?  Tile animation{'s' * (len(shown) != 1)} "
-                          f"{self.anim_names(shown)} show{'s' * (len(shown) == 1)} it: those frames will be "
-                          f"removed."], self._delete_tile)
+        shown, on_map = cs.tile_anims_using([self.tile]), cs.map_uses([self.tile])
+        if shown or on_map:
+            msg = f"Delete tile {self.tile}?"
+            if shown:
+                msg += (f"  Tile animation{'s' * (len(shown) != 1)} {self.anim_names(shown)} "
+                        f"show{'s' * (len(shown) == 1)} it: those frames will be removed.")
+            if on_map:
+                msg += "  The tile map (Map Editor) shows it: those cells will show tile 0."
+            self.confirm([msg], self._delete_tile)
         else:
             self._delete_tile()
 
@@ -565,6 +605,7 @@ class App:
         t = self.tile
         del cs.tiles[t]
         cs.remap_tile_frames(lambda f: None if f == t else f - (f > t))
+        cs.remap_map_tiles(lambda f: None if f == t else f - (f > t))
         self._tile_pics.clear()
         self.tile = max(0, min(t, len(cs.tiles) - 1))
         if cs.tiles:
@@ -1062,8 +1103,9 @@ class App:
                 self.warn(err)
                 return
             self.last_export_dir = folder
-            self.status = (f"Exported {plural(len(self.set.chars), 'char')}, {plural(len(self.set.tiles), 'tile')} "
-                           f"and the {self.set.screen_w}x{self.set.screen_h} screen "
+            self.status = (f"Exported {plural(len(self.set.chars), 'char')}, {plural(len(self.set.tiles), 'tile')}, "
+                           f"the {self.set.map_w}x{self.set.map_h} tile map and the "
+                           f"{self.set.screen_w}x{self.set.screen_h} screen "
                            f'to {folder} as "{name} - PyChar*.bin" ({len(files)} files)')
 
         if not folder.is_dir():
@@ -1097,6 +1139,7 @@ class App:
         self.clear_caches()
         for p in self.panels + [self.anim_panel, self.map_panel]:
             p.set_changed()
+        self.map_anim = {"screen": None, "tilemap": None}
         self.apply_set_palette()
         if not self.status.startswith("Palette '"):     # keep "the saved palette is not here" visible
             self.status = status
@@ -1531,6 +1574,7 @@ class App:
         else:
             self.select_range(self.cur + step) if shift and abs(step) else self.select(self.cur + step)
             self.char_panel.show(self.cur)
+        self.brush_picked()
 
     def handle(self, e: pygame.event.Event) -> None:
         if e.type == pygame.QUIT:
@@ -1551,7 +1595,7 @@ class App:
                 elif en["edit"].key(e):
                     en["error"] = ""
             elif self.workspace == "map" and self.map_panel.focus is not None and self.dialog is None:
-                self.map_panel.field_key(e)         # typing a screen size
+                self.map_panel.field_key(e)         # typing a screen / tile map size
             elif self.dialog is not None:
                 last = len(self.dialog["options"]) - 1
                 if e.key in (pygame.K_RETURN, pygame.K_KP_ENTER) or (e.key == pygame.K_y and last == 1):

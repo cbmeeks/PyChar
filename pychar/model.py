@@ -29,6 +29,16 @@ side and 65536 cells), one byte each, row by row: the char shown there.  Resizin
 / bottom are cut, or padded with char 0).  It follows the chars when they are inserted or deleted (a deleted char's
 cells show char 0) and is undone with them.
 
+The tile map (the Map Editor's Tile Map Editor): W x H cells (20 x 12 by default, the same limits), one byte each, row
+by row: the tile shown there.  It resizes the same way (padded with tile 0) and follows the tiles when they are
+inserted or deleted (a deleted tile's cells show tile 0).
+
+Animated cells: each grid has a link layer the same size (screen_anim, map_anim): 0 for a static cell, k + 1 for a
+cell that plays animation k (a char animation on the screen, a tile animation on the tile map).  The cell itself holds
+the animation's first frame at the time it was painted; shown_cells() gives the cells as they look at any step of the
+animations (and with step None, their first frames: what Export writes).  Deleting an animation leaves its cells
+static, showing the value they hold.
+
 Animations: named chains of frames, each frame a char index ("char" animations) or a tile index ("tile"
 animations), played in the Anim Set workspace (panels/anim_panel.py).  They follow the chars and tiles when
 those are inserted or deleted, and are undone with them.  How fast they play (the clock, the timer and Ping-Pong) is
@@ -45,8 +55,8 @@ from pathlib import Path
 import pygame
 
 from . import constants
-from .constants import (CHAR_BYTES, CHAR_H, CHAR_W, DEFAULT_BG, DEFAULT_CHARS, DEFAULT_COLOR, DEFAULT_MC1,
-                        DEFAULT_MC2, DEFAULT_SCREEN, MAX_CHARS, MAX_SCREEN_CELLS, MAX_SCREEN_SIDE, MAX_TILES)
+from .constants import (CHAR_BYTES, CHAR_H, CHAR_W, DEFAULT_BG, DEFAULT_CHARS, DEFAULT_COLOR, DEFAULT_MAP,
+                        DEFAULT_MC1, DEFAULT_MC2, DEFAULT_SCREEN, MAX_CHARS, MAX_SCREEN_CELLS, MAX_SCREEN_SIDE, MAX_TILES)
 
 # Pens: what a pixel value means.  In a multicolor char the value is the bit pair; hi-res uses BG and CHAR only.
 PEN_BG, PEN_MC1, PEN_MC2, PEN_CHAR = 0, 1, 2, 3
@@ -221,6 +231,35 @@ def _tile_size(v) -> tuple[int, int]:
     return DEFAULT_TILE
 
 
+def resized_grid(old: bytes, ow: int, oh: int, w: int, h: int) -> bytearray:
+    """A W x H grid of cells from an ow x oh one: the top-left part kept, the right / bottom cut or padded with 0."""
+    new = bytearray(w * h)
+    cw = min(w, ow)
+    for y in range(min(h, oh)):
+        new[y * w:y * w + cw] = old[y * ow:y * ow + cw]
+    return new
+
+
+def remapped_grid(cells: bytes, fn) -> bytearray:
+    """Every cell's value i becomes fn(i) (None, or past 255: 0)."""
+    table = bytes((lambda j: 0 if j is None or not 0 <= j < 256 else j)(fn(i)) for i in range(256))
+    return bytearray(bytes(cells).translate(table))
+
+
+def loaded_grid(size, data: bytes, default: tuple[int, int], count: int) -> tuple[int, int, bytearray]:
+    """A saved grid: (w, h, cells).  A bad size is the default, short data is padded with 0 and values past
+    count - 1 become 0."""
+    w, h = size if isinstance(size, list) and len(size) == 2 and valid_screen_size(*size) else default
+    cells = w * h
+    return w, h, bytearray(c if c < count else 0 for c in (bytes(data[:cells]) + bytes(cells))[:cells])
+
+
+def play_order(anim: Animation, pingpong: bool) -> list[int]:
+    """The frames in the order they play once round: with Ping-Pong, there and back (the ends once each)."""
+    f = list(anim.frames)
+    return f + f[-2:0:-1] if pingpong and len(f) > 2 else f
+
+
 def valid_screen_size(w, h) -> bool:
     return _int(w) and _int(h) and 1 <= w <= MAX_SCREEN_SIDE and 1 <= h <= MAX_SCREEN_SIDE \
         and w * h <= MAX_SCREEN_CELLS
@@ -242,6 +281,11 @@ class CharSet:
         self.pingpong = False
         self.screen_w, self.screen_h = DEFAULT_SCREEN
         self.screen = bytearray(self.screen_w * self.screen_h)     # the Screen Editor's cells: char indices
+        self.map_w, self.map_h = DEFAULT_MAP
+        self.tilemap = bytearray(self.map_w * self.map_h)          # the Tile Map Editor's cells: tile indices
+        self.screen_anim = bytearray(len(self.screen))             # 0, or k + 1: the cell plays animation k
+        self.map_anim = bytearray(len(self.tilemap))
+        self._linked: dict[str, tuple[bytes, list[int]]] = {}      # grid -> (its links, the linked cells)
         self.palette = ""               # label of the palette the set was drawn with ("" = the default palette)
         self.path: Path | None = None
 
@@ -337,21 +381,79 @@ class CharSet:
 
     def resize_screen(self, w: int, h: int) -> None:
         """A new screen size: the top-left part stays, the right / bottom are cut or padded with char 0."""
-        old, ow, oh = self.screen, self.screen_w, self.screen_h
-        new = bytearray(w * h)
-        cw = min(w, ow)
-        for y in range(min(h, oh)):
-            new[y * w:y * w + cw] = old[y * ow:y * ow + cw]
-        self.screen, self.screen_w, self.screen_h = new, w, h
+        self.screen = resized_grid(self.screen, self.screen_w, self.screen_h, w, h)
+        self.screen_anim = resized_grid(self.screen_anim, self.screen_w, self.screen_h, w, h)
+        self.screen_w, self.screen_h = w, h
 
     def remap_screen_chars(self, fn) -> None:
         """After chars were inserted / deleted: every screen cell's char i becomes fn(i) (None: char 0)."""
-        table = bytes((lambda j: 0 if j is None or not 0 <= j < 256 else j)(fn(i)) for i in range(256))
-        self.screen = bytearray(self.screen.translate(table))
+        self.screen = remapped_grid(self.screen, fn)
 
     def screen_uses(self, indices) -> bool:
         """True when a screen cell shows one of these chars."""
         return any(i in self.screen for i in indices)
+
+    # ---- the tile map ----
+
+    def resize_map(self, w: int, h: int) -> None:
+        """A new tile map size: the top-left part stays, the right / bottom are cut or padded with tile 0."""
+        self.tilemap = resized_grid(self.tilemap, self.map_w, self.map_h, w, h)
+        self.map_anim = resized_grid(self.map_anim, self.map_w, self.map_h, w, h)
+        self.map_w, self.map_h = w, h
+
+    def remap_map_tiles(self, fn) -> None:
+        """After tiles were inserted / deleted: every map cell's tile t becomes fn(t) (None: tile 0)."""
+        self.tilemap = remapped_grid(self.tilemap, fn)
+
+    def map_uses(self, indices) -> bool:
+        """True when a tile map cell shows one of these tiles."""
+        return any(t in self.tilemap for t in indices)
+
+    # ---- animated cells ----
+
+    def grid(self, which: str) -> tuple[bytearray, bytearray]:
+        """(cells, links) of "screen" or "tilemap"."""
+        return (self.screen, self.screen_anim) if which == "screen" else (self.tilemap, self.map_anim)
+
+    def linked_cells(self, which: str) -> list[int]:
+        """The cells of the grid that play an animation (cached until its links change)."""
+        links = bytes(self.grid(which)[1])
+        hit = self._linked.get(which)
+        if hit is None or hit[0] != links:
+            hit = (links, [k for k, v in enumerate(links) if v] if any(links) else [])
+            self._linked[which] = hit
+        return hit[1]
+
+    def shown_cells(self, which: str, step: int | None = None) -> bytes:
+        """The grid's cells with every animated cell showing its animation's frame at `step` (None: the first
+        frame).  An animation with no frames (or of the wrong kind) leaves the cell's own value."""
+        cells, links = self.grid(which)
+        linked = self.linked_cells(which)
+        if not linked:
+            return bytes(cells)
+        out = bytearray(cells)
+        kind = "char" if which == "screen" else "tile"
+        seen: dict[int, int | None] = {}
+        for k in linked:
+            a = links[k] - 1
+            v = seen.get(a, -1)
+            if v == -1:
+                anim = self.anims[a] if a < len(self.anims) else None
+                order = play_order(anim, self.pingpong) if anim is not None and anim.kind == kind else []
+                v = seen[a] = (order[0] if step is None else order[step % len(order)]) if order else None
+            if v is not None and v < 256:
+                out[k] = v
+        return bytes(out)
+
+    def anim_used(self, i: int) -> bool:
+        """True when a screen or tile map cell plays animation i."""
+        return (i + 1) in self.screen_anim or (i + 1) in self.map_anim
+
+    def remap_anim_links(self, deleted: int) -> None:
+        """Animation `deleted` is gone: its cells turn static (keeping the value they hold), later links move down."""
+        fn = lambda v: 0 if v == deleted + 1 else v - 1 if v > deleted + 1 else v      # noqa: E731
+        self.screen_anim = remapped_grid(self.screen_anim, fn)
+        self.map_anim = remapped_grid(self.map_anim, fn)
 
     # ---- rendering ----
 
@@ -376,12 +478,16 @@ class CharSet:
     def snapshot(self) -> bytes:
         return pickle.dumps(([c.as_tuple() for c in self.chars], [t.as_tuple() for t in self.tiles],
                              (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring,
-                             [a.as_tuple() for a in self.anims], (self.screen_w, self.screen_h, bytes(self.screen))))
+                             [a.as_tuple() for a in self.anims], (self.screen_w, self.screen_h, bytes(self.screen)),
+                             (self.map_w, self.map_h, bytes(self.tilemap)),
+                             (bytes(self.screen_anim), bytes(self.map_anim))))
 
     def restore(self, blob: bytes) -> None:
         chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring, anims, \
-            (self.screen_w, self.screen_h, screen) = pickle.loads(blob)
+            (self.screen_w, self.screen_h, screen), (self.map_w, self.map_h, tilemap), (sa, ma) = pickle.loads(blob)
         self.screen = bytearray(screen)
+        self.tilemap = bytearray(tilemap)
+        self.screen_anim, self.map_anim = bytearray(sa), bytearray(ma)
         self.anims[:] = [Animation(name, kind, list(frames)) for name, kind, frames in anims]
         self.chars[:] = [Char(*item) for item in chars]
         self.tiles[:] = [Tile(list(cs), color) for cs, color in tiles]
@@ -393,7 +499,8 @@ class CharSet:
     # ---- project data (the .pychar file: project.py) ----
 
     def to_dict(self) -> dict:
-        """Everything about the set but the char bytes (chars.bin) and the screen's cells (screen.bin), as plain data.
+        """Everything about the set but the char bytes (chars.bin) and the screen's / tile map's cells (screen.bin,
+        tilemap.bin), as plain data.
         Tiles only when there are any."""
         d = {"palette": self.palette, "bg": self.bg, "mc1": self.mc1, "mc2": self.mc2, "color": self.color,
              "coloring": self.coloring, "tile": [self.tile_w, self.tile_h],
@@ -401,16 +508,19 @@ class CharSet:
         if self.tiles:
             d["tiles"] = [{"chars": list(t.chars), "color": t.color} for t in self.tiles]
         d["screen"] = [self.screen_w, self.screen_h]
+        d["tilemap"] = [self.map_w, self.map_h]
         d["animations"] = [a.to_json() for a in self.anims]
         d["playback"] = {"clock": self.clock, "delay": self.delay, "pingpong": self.pingpong}
         return d
 
     @classmethod
-    def from_dict(cls, d: dict, data: bytes = b"", screen: bytes = b"") -> CharSet:
-        """The inverse of to_dict, with the chars' bytes (8 each) and the screen's cells (W x H).  Tolerant: missing or bad values get the defaults,
+    def from_dict(cls, d: dict, data: bytes = b"", screen: bytes = b"", tilemap: bytes = b"",
+                  screen_anims: bytes = b"", tilemap_anims: bytes = b"") -> CharSet:
+        """The inverse of to_dict, with the chars' bytes (8 each), the screen's and the tile map's cells (W x H)
+        and their animation links (W x H; a link to a missing animation, or one of the wrong kind, is dropped).  Tolerant: missing or bad values get the defaults,
         short data is padded, data holding more chars than the list keeps them (with the default color); at most
-        256 chars and 256 tiles.  Tile cells, screen cells and animation frames pointing past the end are fixed
-        (char 0 / left out); a bad screen size is the default, short screen data is padded with char 0."""
+        256 chars and 256 tiles.  Tile cells, screen / map cells and animation frames pointing past the end are
+        fixed (char / tile 0, left out); a bad screen / map size is the default, short cell data is padded with 0."""
         items = d.get("chars") if isinstance(d.get("chars"), list) else []
         n = min(MAX_CHARS, max(len(items), len(data) // CHAR_BYTES)) or 1
         cs = cls(0)
@@ -433,11 +543,8 @@ class CharSet:
             chars = t.get("chars") if isinstance(t.get("chars"), list) else []
             chars = [c if _int(c) and 0 <= c < n else 0 for c in chars[:size]]
             cs.tiles.append(Tile(chars + [0] * (size - len(chars)), _color(t.get("color"), DEFAULT_COLOR)))
-        size = d.get("screen")
-        if isinstance(size, list) and len(size) == 2 and valid_screen_size(*size):
-            cs.screen_w, cs.screen_h = size
-        cells = cs.screen_w * cs.screen_h
-        cs.screen = bytearray(c if c < n else 0 for c in (bytes(screen[:cells]) + bytes(cells))[:cells])
+        cs.screen_w, cs.screen_h, cs.screen = loaded_grid(d.get("screen"), screen, DEFAULT_SCREEN, n)
+        cs.map_w, cs.map_h, cs.tilemap = loaded_grid(d.get("tilemap"), tilemap, DEFAULT_MAP, max(1, len(cs.tiles)))
         anims = d.get("animations") if isinstance(d.get("animations"), list) else []
         cs.anims = [a for a in map(Animation.from_json, anims) if a is not None]
         for a in cs.anims:
@@ -447,6 +554,15 @@ class CharSet:
         delay = pb.get("delay")
         cs.delay = delay if _int(delay) and 0 <= delay <= MAX_DELAY else DEFAULT_DELAY
         cs.pingpong = pb.get("pingpong") is True
+        for which, raw in (("screen", screen_anims), ("tilemap", tilemap_anims)):
+            cells, _ = cs.grid(which)
+            kind = "char" if which == "screen" else "tile"
+            ok = {k + 1 for k, a in enumerate(cs.anims[:255]) if a.kind == kind}
+            links = bytearray(v if v in ok else 0 for v in (bytes(raw[:len(cells)]) + bytes(len(cells)))[:len(cells)])
+            if which == "screen":
+                cs.screen_anim = links
+            else:
+                cs.map_anim = links
         return cs
 
     def save(self, path: Path) -> str | None:
@@ -601,6 +717,49 @@ def _selftest() -> int:
     assert back.to_dict() == cs.to_dict() and back.screen == cs.screen
     bad = CharSet.from_dict({"screen": [0, 5]}, bytes(16), bytes([1, 9, 1]))      # 2 chars: 9 is past the end
     assert (bad.screen_w, bad.screen_h) == DEFAULT_SCREEN and bytes(bad.screen[:4]) == bytes([1, 0, 1, 0])
+    # the tile map
+    cs = CharSet(4)
+    assert (cs.map_w, cs.map_h) == DEFAULT_MAP and len(cs.tilemap) == 240 and not any(cs.tilemap)
+    cs.tiles = [Tile([0] * 4) for _ in range(5)]
+    cs.resize_map(2, 2)
+    cs.tilemap[:] = bytes([1, 2, 3, 4])
+    cs.resize_map(3, 1)
+    assert bytes(cs.tilemap) == bytes([1, 2, 0]) and cs.map_uses([2]) and not cs.map_uses([3])
+    cs.remap_map_tiles(lambda t: None if t == 1 else t + 1)
+    assert bytes(cs.tilemap) == bytes([0, 3, 1])
+    blob = cs.snapshot()
+    cs.resize_map(9, 9)
+    cs.restore(blob)
+    assert (cs.map_w, cs.map_h) == (3, 1) and bytes(cs.tilemap) == bytes([0, 3, 1])
+    back = CharSet.from_dict(cs.to_dict(), cs.char_bytes(), bytes(cs.screen), bytes(cs.tilemap))
+    assert back.to_dict() == cs.to_dict() and back.tilemap == cs.tilemap
+    cs.tiles = cs.tiles[:2]                                 # cells past the last tile load as tile 0
+    assert bytes(CharSet.from_dict(cs.to_dict(), cs.char_bytes(), b"", bytes(cs.tilemap)).tilemap) == bytes([0, 0, 1])
+    # animated cells
+    cs = CharSet(8)
+    cs.anims = [Animation("t", "tile", [0]), Animation("walk", "char", [3, 4, 5])]
+    cs.resize_screen(3, 2)
+    cs.screen[:] = bytes([1, 3, 1, 3, 1, 1])
+    cs.screen_anim[:] = bytes([0, 2, 0, 2, 0, 0])
+    assert cs.shown_cells("screen") == bytes([1, 3, 1, 3, 1, 1])
+    assert cs.shown_cells("screen", 1) == bytes([1, 4, 1, 4, 1, 1])
+    assert cs.shown_cells("screen", 4) == bytes([1, 4, 1, 4, 1, 1])            # 3 frames: 4 % 3 = 1
+    cs.pingpong = True
+    assert [cs.shown_cells("screen", n)[1] for n in range(5)] == [3, 4, 5, 4, 3]
+    cs.resize_screen(2, 2)
+    assert bytes(cs.screen_anim) == bytes([0, 2, 2, 0]) and cs.anim_used(1) and not cs.anim_used(0)
+    blob = cs.snapshot()
+    cs.remap_anim_links(1)
+    assert not any(cs.screen_anim) and cs.shown_cells("screen", 1)[1] == 3
+    cs.restore(blob)
+    assert bytes(cs.screen_anim) == bytes([0, 2, 2, 0])
+    cs.map_anim[0] = 1                                      # the tile animation on the tile map
+    back = CharSet.from_dict(cs.to_dict(), cs.char_bytes(), bytes(cs.screen), bytes(cs.tilemap),
+                             bytes(cs.screen_anim), bytes(cs.map_anim))
+    assert back.screen_anim == cs.screen_anim and back.map_anim == cs.map_anim
+    bad = CharSet.from_dict(cs.to_dict(), cs.char_bytes(), bytes(cs.screen), b"", bytes([1, 2, 9, 0]), bytes([2]))
+    assert bytes(bad.screen_anim) == bytes([0, 2, 0, 0]) and not any(bad.map_anim)   # wrong kind / missing: dropped
+    assert play_order(Animation("a", "char", [1, 2, 3]), True) == [1, 2, 3, 2]
     assert not valid_screen_size(1024, 65) and valid_screen_size(1024, 64) and not valid_screen_size(True, 3)
 
     print("model selftest ok")

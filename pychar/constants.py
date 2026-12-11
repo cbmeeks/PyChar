@@ -27,9 +27,9 @@ DEFAULT_BG = 0               # background ($D021): black
 DEFAULT_MC1 = 5              # $D022: green
 DEFAULT_MC2 = 8              # $D023: orange
 UNDO_LEVELS = 200
-DEFAULT_MAP = (20, 12)       # the tile map size in tiles (tile maps come later: Export writes an empty map this size)
+DEFAULT_MAP = (20, 12)       # the Tile Map Editor's map, in tiles (W x H)
 DEFAULT_SCREEN = (40, 25)    # the Screen Editor's screen, in chars (W x H)
-MAX_SCREEN_SIDE = 1024       # a screen is 1-1024 chars each way...
+MAX_SCREEN_SIDE = 1024       # a screen / tile map is 1-1024 cells each way...
 MAX_SCREEN_CELLS = 65536     # ...and at most 64 KB of cells (all the RAM a C64 has)
 
 # UI theme (the World Builder's, as PySprite)
