@@ -15,8 +15,7 @@ from pathlib import Path
 
 # filters: [(name, "*.a *.b"), ...]
 PROJECT_FILTERS = [("PyChar projects (*.pychar)", "*.pychar"), ("All files", "*")]
-IMPORT_FILTERS = [("SpritePad files (*.spd *.spr)", "*.spd *.SPD *.spr *.SPR"),
-                  ("PyChar JSON, old (*.json)", "*.json"), ("All files", "*")]
+IMPORT_FILTERS = [("CharPad projects (*.ctm)", "*.ctm *.CTM"), ("All files", "*")]
 IMAGE_FILTERS = [("Images (*.png *.jpg *.jpeg *.gif *.bmp *.tga *.webp)",
                   "*.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.gif *.GIF *.bmp *.BMP *.tga *.TGA *.webp *.WEBP"),
                  ("All files", "*")]
