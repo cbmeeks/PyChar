@@ -209,6 +209,13 @@ tile map.
   plain CharPad layouts.
 - Deleting an animation (it asks first when cells use it) leaves those cells showing its first frame.
 
+### Attributes
+
+The **Attributes** button, left of Play, writes each char's attribute (set in the Char Editor) over the map as a green
+hex digit in the middle of the char, so collision, ladders and so on can be checked in place. 0 is not shown.
+On the tile map every char inside each tile gets its own digit. Animated cells show their current frame's. The digits
+hide when the chars are under 12 pixels on screen (zoom in), and the status bar shows the attribute under the mouse.
+
 ## Anim Set
 
 The Anim Set has two tabs, **Char Animations** and **Tile Animations**, which follow the right panel's Char Set /

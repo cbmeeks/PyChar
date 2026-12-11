@@ -433,8 +433,28 @@ ANIM = [                        # a strip of film: sprocket holes along both edg
     "................",
 ]
 
+ATTRS = [                       # a char cell with its attribute, a hex digit, in the middle
+    "pppppppppppppppp",
+    "p..............p",
+    "p..............p",
+    "p..............p",
+    "p....pppppp....p",
+    "p....pp........p",
+    "p....pp........p",
+    "p....ppppp.....p",
+    "p....pp........p",
+    "p....pp........p",
+    "p....pp........p",
+    "p..............p",
+    "p..............p",
+    "p..............p",
+    "p..............p",
+    "pppppppppppppppp",
+]
+
 GRIDS = {"pen": PEN, "pen2": PEN2, "air": AIR, "line": LINE, "rect": RECT, "rectf": RECTF, "circle": CIRCLE,
          "circlef": CIRCLEF, "fill": FILL, "petscii": PETSCII, "play": PLAY, "pause": PAUSE, "stop": STOP, "anim": ANIM,
+         "attrs": ATTRS,
          **EDIT_GRIDS}
 
 COLORS = {
