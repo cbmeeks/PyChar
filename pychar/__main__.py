@@ -22,7 +22,8 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/color_panel     left:   the 16 colors, the pens, Color Swaps, the palette chooser
   panels/editor_panel    center: the Char Editor (the magnified char or tile), its toolbar and tool columns
   panels/color_menu      the toolbar's Coloring menu: Per Project / Per Tile / Per Char
-  panels/anim_panel      center, in place of the grid: the Animation Set (char and tile animations; gif.py: export)
+  panels/map_panel       center, right of the drawing tools: the Map Editor (Screen Editor; Tile Map Editor later)
+  panels/anim_panel      center, in place of the grid: the Anim Set (char and tile animations; gif.py: export)
   panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
                          Below both tabs: the Preview (4x)
@@ -60,8 +61,17 @@ Tile Set tab: Add (from W x H selected chars, else blank unused chars), Insert, 
        using one of them changes too.  In the editor a click makes the char under it current (Ctrl+click: only
        that, no drawing).
 Toolbar: Hi-res / Multicolor, Zoom, Coloring menu, Grid, Image menu (reference image to trace; Space Move Image,
-       middle drag / Ctrl+wheel move and zoom it), Clear;  Char Editor / Animation Set switch the center
-Animation Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
+       middle drag / Ctrl+wheel move and zoom it), Clear;  Char Editor / Map Editor / Anim Set switch the center
+Map Editor: two tabs, Screen Editor and Tile Map Editor (coming later).  The Screen Editor paints whole chars on a
+       W x H screen (40 x 25 by default; Width / Height at the top resize it: the right / bottom are cut or padded
+       with char 0, Enter / Tab / a click elsewhere applies, Esc reverts; 1-1024 a side, at most 65536 cells).  The
+       brush is the current char, or on the Tile Set tab the current tile (its chars, top-left at the mouse).  Left
+       paints, right erases (char 0).  Pen / thick pen stamp the brush (a drag stamps it every brush width / height
+       from the start), airbrush scatters cells, line / rectangles / circles / fill repeat the brush as a pattern
+       from where they start (fill floods touching cells holding the same char).  Wheel zooms around the mouse,
+       middle drag (or the bars) pans, G / Grid toggles the char grid, + / - zoom, Clear empties the screen.  No
+       PETSCII, edit column, pens, modes or reference image there.  Saved with the project, undone with the rest.
+Anim Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
        Rename, Delete an animation; Add Frame adds the chars selected in the right panel (or the current tile)
        after the selected frame and moves on to the next; Remove Frame.  Play / Pause / Stop (Space plays or
        pauses, Esc stops), NTSC 60 / PAL 50, Timer (0-99 slows the clock), Ping-Pong.  Export... writes the
@@ -87,7 +97,8 @@ Import (top bar, Ctrl+I): a CharPad project (.ctm, CharPad 1.0 to 3.x: format ve
 Export (top bar): raw .bin files in CharPad's export layouts, so a game loading CharPad's files only needs the new
        names: "<Name> - PyChars.bin" (8 bytes a char), "- PyCharAttributes_L1.bin" (1 byte a char, MMMM:CCCC),
        "- PyCharTiles.bin" (W x H bytes a tile; empty without tiles), "- PyCharTileAttributes_L1.bin" (Per Tile
-       coloring only: 1 byte a tile, its color), "- PyCharMap(20x12).bin" (maps come later: 240 zero bytes).
+       coloring only: 1 byte a tile, its color), "- PyCharMap(20x12).bin" (tile maps come later: 240 zero
+       bytes), "- PyCharScreen(WxH).bin" (the Map Editor's screen: W x H bytes, a char number each, top-left first).
        <Name> comes from the file picked in the dialog; asks before replacing; the folder is remembered.
 Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.

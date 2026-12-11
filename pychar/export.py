@@ -10,7 +10,10 @@ names.  <Name> is the project name.
   <Name> - PyCharTileAttributes_L1.bin    CharPad "TileAttribs_L1", only under Per Tile coloring: 1 byte a tile,
                                           high nybble 0, low nybble the tile's color RAM value
   <Name> - PyCharMap(WxH).bin             CharPad "Map": W x H bytes, each a tile number, byte 0 = top left; W and
-                                          H in tiles.  Maps come later: for now W x H zero bytes (20 x 12)
+                                          H in tiles.  Tile maps come later: for now W x H zero bytes (20 x 12)
+  <Name> - PyCharScreen(WxH).bin          The Map Editor's screen: W x H bytes, each a char number, byte 0 = top
+                                          left; W and H in chars.  CharPad's "Map" layout for 1 x 1 tiles (CharPad
+                                          exports either this or a tile map; PyChar writes both)
 
 Self test:  python3 -m pychar.export --selftest
 """
@@ -26,10 +29,15 @@ from .model import CharSet
 
 CHARS, ATTRIBS, TILES, TILE_ATTRIBS = " - PyChars", " - PyCharAttributes_L1", " - PyCharTiles", " - PyCharTileAttributes_L1"
 MAP = " - PyCharMap"
+SCREEN = " - PyCharScreen"
 
 
 def map_suffix(w: int, h: int) -> str:
     return f"{MAP}({w}x{h})"
+
+
+def screen_suffix(w: int, h: int) -> str:
+    return f"{SCREEN}({w}x{h})"
 
 
 def suffixes(cs: CharSet) -> list[str]:
@@ -37,7 +45,7 @@ def suffixes(cs: CharSet) -> list[str]:
     out = [CHARS, ATTRIBS, TILES]
     if cs.coloring == "tile":
         out.append(TILE_ATTRIBS)
-    return out + [map_suffix(*DEFAULT_MAP)]
+    return out + [map_suffix(*DEFAULT_MAP), screen_suffix(cs.screen_w, cs.screen_h)]
 
 
 def file_names(name: str, cs: CharSet) -> list[str]:
@@ -54,9 +62,11 @@ def project_name(chosen: Path) -> str:
             name = name[:-len(s)]
             break
     else:
-        k = name.rfind(MAP + "(")
-        if k >= 0 and name.endswith(")"):
-            name = name[:k]
+        for s in (MAP, SCREEN):
+            k = name.rfind(s + "(")
+            if k >= 0 and name.endswith(")"):
+                name = name[:k]
+                break
     return name.strip() or "untitled"
 
 
@@ -69,6 +79,7 @@ def build(cs: CharSet) -> dict[str, bytes]:
         out[TILE_ATTRIBS] = bytes(t.color & 15 for t in cs.tiles)
     w, h = DEFAULT_MAP
     out[map_suffix(w, h)] = bytes(w * h)
+    out[screen_suffix(cs.screen_w, cs.screen_h)] = bytes(cs.screen)
     return out
 
 
@@ -101,7 +112,8 @@ def _selftest() -> int:
     cs.chars[1].data[:] = bytes(range(8))
     cs.chars[1].attr, cs.chars[1].color = 9, 13
     out = build(cs)
-    assert set(out) == {CHARS, ATTRIBS, TILES, " - PyCharMap(20x12)"}
+    assert set(out) == {CHARS, ATTRIBS, TILES, " - PyCharMap(20x12)", " - PyCharScreen(40x25)"}
+    assert out[" - PyCharScreen(40x25)"] == bytes(1000)
     assert out[CHARS][8:16] == bytes(range(8)) and len(out[CHARS]) == 32
     assert out[ATTRIBS] == bytes([0x01, 0x9D, 0x01, 0x01])            # Per Char: MMMM:CCCC
     assert out[TILES] == b"" and out[" - PyCharMap(20x12)"] == bytes(240)
@@ -109,10 +121,14 @@ def _selftest() -> int:
     assert build(cs)[ATTRIBS] == bytes([0x00, 0x90, 0x00, 0x00])      # the color nybble only under Per Char
     cs.tiles = [Tile([0, 1, 2, 3], 10), Tile([3, 3, 1, 0], 4)]
     cs.coloring = "tile"
+    cs.resize_screen(3, 2)
+    cs.screen[:] = bytes([1, 2, 3, 3, 2, 1])
     out = build(cs)
+    assert out[" - PyCharScreen(3x2)"] == bytes([1, 2, 3, 3, 2, 1])
     assert out[TILES] == bytes([0, 1, 2, 3, 3, 3, 1, 0]) and out[TILE_ATTRIBS] == bytes([10, 4])
     assert file_names("Ship", cs) == ["Ship - PyChars.bin", "Ship - PyCharAttributes_L1.bin", "Ship - PyCharTiles.bin",
-                                      "Ship - PyCharTileAttributes_L1.bin", "Ship - PyCharMap(20x12).bin"]
+                                      "Ship - PyCharTileAttributes_L1.bin", "Ship - PyCharMap(20x12).bin",
+                                      "Ship - PyCharScreen(3x2).bin"]
     for f in file_names("Ship 2", cs) + ["Ship 2.bin", "Ship 2"]:
         assert project_name(Path("/x") / f) == "Ship 2", f
     assert project_name(Path(" - PyChars.bin")) == "untitled"

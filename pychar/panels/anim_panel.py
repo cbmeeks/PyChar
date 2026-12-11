@@ -1,4 +1,4 @@
-"""The Animation Set workspace: it takes the editor's place below the toolbar.
+"""The Anim Set workspace: it takes the editor's place below the toolbar.
 
 Two tabs, Char Animations and Tile Animations, work the same way: an animation is a named chain of frames (chars,
 or tiles), built by picking chars / a tile in the right panel and pressing Add Frame.  The tab follows the right

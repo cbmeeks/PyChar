@@ -20,6 +20,7 @@ from .panels.base import Panel
 from .panels.char_set_panel import CharSetPanel
 from .panels.color_panel import PEN_ORDER, ColorPanel
 from .panels.editor_panel import EditorPanel
+from .panels.map_panel import MapPanel
 from .reference import Reference
 from .widgets import Button, TextEdit
 
@@ -59,7 +60,8 @@ class App:
         self.cur = 0                        # the char in the editor (in the Tile Set view: the char of the tile
                                             # that the colors and the mode buttons act on)
         self.view = "chars"                 # the right panel's tab: "chars" (Char Set) or "tiles" (Tile Set)
-        self.workspace = "char"             # the center: "char" (the Char Editor) or "anim" (Animation Set)
+        self.workspace = "char"             # the center: "char" (Char Editor), "map" (Map Editor) or "anim" (Anim Set)
+        self.map_tab = "screen"             # the Map Editor's tab: "screen" (Screen Editor) or "tilemap" (later)
         self.tile = 0                       # the current tile (when there are any)
         self.tile_slot = 0                  # the cell of the current tile the current char was picked in (a char
                                             # can fill several cells): where PETSCII's Insert and advance goes on
@@ -100,6 +102,7 @@ class App:
         self.editor = EditorPanel(self)
         self.char_panel = CharSetPanel(self)
         self.anim_panel = AnimPanel(self)
+        self.map_panel = MapPanel(self)
         self.panels: list[Panel] = [self.color_panel, self.editor, self.char_panel]
         self.grab: Panel | None = None      # the panel a held mouse button was pressed in
         self.top_buttons = [Button("New", "new"), Button("Open", "open"), Button("Import", "import"),
@@ -175,16 +178,24 @@ class App:
     # ---- views and selection ----
 
     def set_workspace(self, ws: str) -> None:
-        """Char Editor ("char") or Animation Set ("anim") in the center."""
+        """Char Editor ("char"), Map Editor ("map") or Anim Set ("anim") in the center."""
         if ws == self.workspace:
             return
+        if self.workspace == "map":
+            self.map_panel.apply()                  # a size being typed is applied
+            self.map_panel.escape()
         self.workspace = ws
         self.editor.escape()
-        if ws == "anim":
-            self.status = ("Animation Set: pick chars (or a tile) in the right panel and Add Frame;  Space plays / "
-                           "pauses, Esc stops")
-        else:
+        if ws != "anim":
             self.anim_panel.pause()
+        if ws == "anim":
+            self.status = ("Anim Set: pick chars (or a tile) in the right panel and Add Frame;  Space plays / "
+                           "pauses, Esc stops")
+        elif ws == "map":
+            self.editor.layout_strip()
+            self.status = ("Map Editor: paint with the current char (on the Tile Set tab: the current tile), right "
+                           "button erases;  wheel zooms, middle drag pans")
+        else:
             self.status = "Char Editor"
 
     @staticmethod
@@ -351,6 +362,7 @@ class App:
         self.set.chars[at:at] = new
         self.set.remap_tile_chars(lambda i: i + n if i >= at else i)
         self.set.remap_char_frames(lambda i: i + n if i >= at else i)
+        self.set.remap_screen_chars(lambda i: i + n if i >= at else i)
         self.clear_caches()
         done()
 
@@ -389,8 +401,8 @@ class App:
         gone = sorted(i for i in self.selected if 0 <= i < len(cs.chars))
         if not gone:
             return
-        used, shown = cs.tiles_using(gone), cs.char_anims_using(gone)
-        if not used and not shown:
+        used, shown, on_screen = cs.tiles_using(gone), cs.char_anims_using(gone), cs.screen_uses(gone)
+        if not used and not shown and not on_screen:
             self._delete(gone, status)
             return
         what = f"char {gone[0]}" if len(gone) == 1 else f"these {len(gone)} chars"
@@ -403,6 +415,8 @@ class App:
         if shown:
             msg += (f"  Char animation{'s' * (len(shown) != 1)} {self.anim_names(shown)} show{'s' * (len(shown) == 1)}"
                     f" {it}: those frames will be removed.")
+        if on_screen:
+            msg += f"  The screen (Map Editor) shows {it}: those cells will show char 0."
         self.confirm([msg], lambda: self._delete(gone, status))
 
     def _delete(self, gone: list[int], status: str = "") -> None:
@@ -412,6 +426,7 @@ class App:
         dead = set(gone)
         self.set.remap_tile_chars(lambda i: None if i in dead else i - bisect.bisect(gone, i))
         self.set.remap_char_frames(lambda i: None if i in dead else i - bisect.bisect(gone, i))
+        self.set.remap_screen_chars(lambda i: None if i in dead else i - bisect.bisect(gone, i))
         if not self.set.chars:
             self.set.chars.append(Char())
         self.clear_caches()
@@ -420,6 +435,33 @@ class App:
         self.mark()
         self.status = status or (f"Deleted {plural(len(gone), 'char')} (Ctrl+Z to undo)"
                                  + ("; one empty char left" if len(gone) == n else ""))
+
+    # ---- the screen (Map Editor) ----
+
+    def resize_screen(self, w: int, h: int) -> None:
+        """A new screen size: the right / bottom are cut, or padded with char 0.  One undo step."""
+        cs = self.set
+        ow, oh = cs.screen_w, cs.screen_h
+        if (w, h) == (ow, oh):
+            return
+        cs.resize_screen(w, h)
+        self.mark()
+        how = []
+        if w != ow:
+            how.append(f"{'cut' if w < ow else 'padded'} on the right")
+        if h != oh:
+            how.append(f"{'cut' if h < oh else 'padded'} at the bottom")
+        self.status = f"Screen {ow}x{oh} -> {w}x{h}: {' and '.join(how)}  (Ctrl+Z undoes)"
+
+    def clear_screen(self) -> None:
+        """Every screen cell back to char 0.  One undo step."""
+        cs = self.set
+        if not any(cs.screen):
+            self.status = "The screen is already empty (every cell char 0)"
+            return
+        cs.screen[:] = bytes(len(cs.screen))
+        self.mark()
+        self.status = "Screen cleared: every cell char 0  (Ctrl+Z undoes)"
 
     # ---- tiles ----
 
@@ -1020,7 +1062,8 @@ class App:
                 self.warn(err)
                 return
             self.last_export_dir = folder
-            self.status = (f"Exported {plural(len(self.set.chars), 'char')} and {plural(len(self.set.tiles), 'tile')} "
+            self.status = (f"Exported {plural(len(self.set.chars), 'char')}, {plural(len(self.set.tiles), 'tile')} "
+                           f"and the {self.set.screen_w}x{self.set.screen_h} screen "
                            f'to {folder} as "{name} - PyChar*.bin" ({len(files)} files)')
 
         if not folder.is_dir():
@@ -1052,7 +1095,7 @@ class App:
         self.dirty = False
         self.rev += 1
         self.clear_caches()
-        for p in self.panels + [self.anim_panel]:
+        for p in self.panels + [self.anim_panel, self.map_panel]:
             p.set_changed()
         self.apply_set_palette()
         if not self.status.startswith("Palette '"):     # keep "the saved palette is not here" visible
@@ -1215,6 +1258,8 @@ class App:
             return self.anim_panel
         if self.workspace != "anim" and self.editor.fold_rect.collidepoint(pos):
             return self.editor                      # its open folded group, over the panels around it
+        if self.workspace == "map" and self.map_panel.rect.collidepoint(pos):
+            return self.map_panel
         for p in self.panels:
             if p.rect.collidepoint(pos):
                 return p
@@ -1232,7 +1277,7 @@ class App:
                       "box": pygame.Rect(0, 0, 0, 0), "drag": False}
 
     def sync_key_repeat(self) -> None:
-        want = self.entry is not None
+        want = self.entry is not None or (self.workspace == "map" and self.map_panel.focus is not None)
         if want != self.key_repeat:
             self.key_repeat = want
             pygame.key.set_repeat(400, 35) if want else pygame.key.set_repeat()
@@ -1324,6 +1369,12 @@ class App:
             self.anim_panel.rect = pygame.Rect(ed.x, ed.y + self.editor.tool_h - 8, ed.w, ed.h - self.editor.tool_h + 8)
             self.anim_panel.draw()
         else:
+            if self.workspace == "map":             # right of the drawing tools, below the toolbar
+                ed = self.editor.rect
+                top = ed.y + self.editor.tool_h - 8
+                self.map_panel.rect = pygame.Rect(ed.x + self.editor.strip_w, top, ed.w - self.editor.strip_w,
+                                                  ed.bottom - top)
+                self.map_panel.draw()
             self.editor.draw_fold()                 # may reach over the panel on the right
 
         pygame.draw.rect(self.screen, BAR, (0, 0, W, self.TOP_H))
@@ -1407,10 +1458,20 @@ class App:
                        pygame.K_PAGEDOWN, pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
                 self.move_key(k, shift)             # the right panel still picks the chars / tile
             return
+        on_map = self.workspace == "map"
+        if on_map and k in (pygame.K_SPACE, pygame.K_m, pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4,
+                            pygame.K_KP1, pygame.K_KP2, pygame.K_KP3, pygame.K_KP4):
+            return                                  # no reference image, pens or modes on the map
+        if on_map and k in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS, pygame.K_MINUS, pygame.K_KP_MINUS):
+            self.map_panel.do("zoom_out" if k in (pygame.K_MINUS, pygame.K_KP_MINUS) else "zoom_in")
+            return
+        if on_map and k == pygame.K_ESCAPE and self.popup is None and not self.editor.open_fold:
+            self.map_panel.escape()
+            return
         if k == pygame.K_SPACE:
             self.editor.toggle_image_move()
             return
-        if self.ref.moving and self.ref.shown and k in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
+        if not on_map and self.ref.moving and self.ref.shown and k in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
             n = 8 if shift else 1
             dx, dy = {pygame.K_LEFT: (-n, 0), pygame.K_RIGHT: (n, 0), pygame.K_UP: (0, -n), pygame.K_DOWN: (0, n)}[k]
             lay = self.editor.lay
@@ -1489,6 +1550,8 @@ class App:
                     self.entry = None
                 elif en["edit"].key(e):
                     en["error"] = ""
+            elif self.workspace == "map" and self.map_panel.focus is not None and self.dialog is None:
+                self.map_panel.field_key(e)         # typing a screen size
             elif self.dialog is not None:
                 last = len(self.dialog["options"]) - 1
                 if e.key in (pygame.K_RETURN, pygame.K_KP_ENTER) or (e.key == pygame.K_y and last == 1):
@@ -1524,6 +1587,8 @@ class App:
                 pop["click"](e.pos)
         elif e.type == pygame.MOUSEBUTTONDOWN and e.button in (1, 2, 3):
             self.editor.fold_outside(e.pos)         # a click off an open folded group hides it (and still acts)
+            if self.workspace == "map":
+                self.map_panel.blur_outside(e.pos)  # a click off the size being typed applies it
             if e.button == 1:
                 for b in self.top_buttons:
                     if b.enabled and b.rect.collidepoint(e.pos):

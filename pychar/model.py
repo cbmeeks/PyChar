@@ -24,8 +24,13 @@ coloring; otherwise it is 0.  (CharPad's L2 byte, for its bitmap modes, is not i
 Tiles (CharPad style): each tile is a W x H grid (1-8 each, the same size for the whole set) of char indices, row by
 row.  Many tiles can use the same char.  A new set has no tiles.
 
+The screen (the Map Editor's Screen Editor, panels/map_panel.py): W x H cells (40 x 25 by default, at most 1024 a
+side and 65536 cells), one byte each, row by row: the char shown there.  Resizing keeps the top-left part (the right
+/ bottom are cut, or padded with char 0).  It follows the chars when they are inserted or deleted (a deleted char's
+cells show char 0) and is undone with them.
+
 Animations: named chains of frames, each frame a char index ("char" animations) or a tile index ("tile"
-animations), played in the Animation Set workspace (panels/anim_panel.py).  They follow the chars and tiles when
+animations), played in the Anim Set workspace (panels/anim_panel.py).  They follow the chars and tiles when
 those are inserted or deleted, and are undone with them.  How fast they play (the clock, the timer and Ping-Pong) is
 one setting for the whole set, not undone.
 
@@ -41,7 +46,7 @@ import pygame
 
 from . import constants
 from .constants import (CHAR_BYTES, CHAR_H, CHAR_W, DEFAULT_BG, DEFAULT_CHARS, DEFAULT_COLOR, DEFAULT_MC1,
-                        DEFAULT_MC2, MAX_CHARS, MAX_TILES)
+                        DEFAULT_MC2, DEFAULT_SCREEN, MAX_CHARS, MAX_SCREEN_CELLS, MAX_SCREEN_SIDE, MAX_TILES)
 
 # Pens: what a pixel value means.  In a multicolor char the value is the bit pair; hi-res uses BG and CHAR only.
 PEN_BG, PEN_MC1, PEN_MC2, PEN_CHAR = 0, 1, 2, 3
@@ -216,6 +221,11 @@ def _tile_size(v) -> tuple[int, int]:
     return DEFAULT_TILE
 
 
+def valid_screen_size(w, h) -> bool:
+    return _int(w) and _int(h) and 1 <= w <= MAX_SCREEN_SIDE and 1 <= h <= MAX_SCREEN_SIDE \
+        and w * h <= MAX_SCREEN_CELLS
+
+
 class CharSet:
     def __init__(self, count: int = DEFAULT_CHARS):
         self.chars = [Char() for _ in range(count)]
@@ -230,6 +240,8 @@ class CharSet:
         self.clock = DEFAULT_CLOCK      # animation playback, for the whole set (not undone)
         self.delay = DEFAULT_DELAY
         self.pingpong = False
+        self.screen_w, self.screen_h = DEFAULT_SCREEN
+        self.screen = bytearray(self.screen_w * self.screen_h)     # the Screen Editor's cells: char indices
         self.palette = ""               # label of the palette the set was drawn with ("" = the default palette)
         self.path: Path | None = None
 
@@ -321,6 +333,26 @@ class CharSet:
                           for y in range(h) for x in range(w)]
         self.tile_w, self.tile_h = w, h
 
+    # ---- the screen ----
+
+    def resize_screen(self, w: int, h: int) -> None:
+        """A new screen size: the top-left part stays, the right / bottom are cut or padded with char 0."""
+        old, ow, oh = self.screen, self.screen_w, self.screen_h
+        new = bytearray(w * h)
+        cw = min(w, ow)
+        for y in range(min(h, oh)):
+            new[y * w:y * w + cw] = old[y * ow:y * ow + cw]
+        self.screen, self.screen_w, self.screen_h = new, w, h
+
+    def remap_screen_chars(self, fn) -> None:
+        """After chars were inserted / deleted: every screen cell's char i becomes fn(i) (None: char 0)."""
+        table = bytes((lambda j: 0 if j is None or not 0 <= j < 256 else j)(fn(i)) for i in range(256))
+        self.screen = bytearray(self.screen.translate(table))
+
+    def screen_uses(self, indices) -> bool:
+        """True when a screen cell shows one of these chars."""
+        return any(i in self.screen for i in indices)
+
     # ---- rendering ----
 
     def render(self, i: int, tile: int | None = None) -> pygame.Surface:
@@ -344,11 +376,12 @@ class CharSet:
     def snapshot(self) -> bytes:
         return pickle.dumps(([c.as_tuple() for c in self.chars], [t.as_tuple() for t in self.tiles],
                              (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring,
-                             [a.as_tuple() for a in self.anims]))
+                             [a.as_tuple() for a in self.anims], (self.screen_w, self.screen_h, bytes(self.screen))))
 
     def restore(self, blob: bytes) -> None:
-        chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring, anims = \
-            pickle.loads(blob)
+        chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring, anims, \
+            (self.screen_w, self.screen_h, screen) = pickle.loads(blob)
+        self.screen = bytearray(screen)
         self.anims[:] = [Animation(name, kind, list(frames)) for name, kind, frames in anims]
         self.chars[:] = [Char(*item) for item in chars]
         self.tiles[:] = [Tile(list(cs), color) for cs, color in tiles]
@@ -360,22 +393,24 @@ class CharSet:
     # ---- project data (the .pychar file: project.py) ----
 
     def to_dict(self) -> dict:
-        """Everything about the set but the char bytes (chars.bin), as plain data.  Tiles only when there are any."""
+        """Everything about the set but the char bytes (chars.bin) and the screen's cells (screen.bin), as plain data.
+        Tiles only when there are any."""
         d = {"palette": self.palette, "bg": self.bg, "mc1": self.mc1, "mc2": self.mc2, "color": self.color,
              "coloring": self.coloring, "tile": [self.tile_w, self.tile_h],
              "chars": [{"color": c.color, "attr": c.attr} for c in self.chars]}
         if self.tiles:
             d["tiles"] = [{"chars": list(t.chars), "color": t.color} for t in self.tiles]
+        d["screen"] = [self.screen_w, self.screen_h]
         d["animations"] = [a.to_json() for a in self.anims]
         d["playback"] = {"clock": self.clock, "delay": self.delay, "pingpong": self.pingpong}
         return d
 
     @classmethod
-    def from_dict(cls, d: dict, data: bytes = b"") -> CharSet:
-        """The inverse of to_dict, with the chars' bytes (8 each).  Tolerant: missing or bad values get the defaults,
+    def from_dict(cls, d: dict, data: bytes = b"", screen: bytes = b"") -> CharSet:
+        """The inverse of to_dict, with the chars' bytes (8 each) and the screen's cells (W x H).  Tolerant: missing or bad values get the defaults,
         short data is padded, data holding more chars than the list keeps them (with the default color); at most
-        256 chars and 256 tiles.  Tile cells and animation frames pointing past the end are fixed (char 0 /
-        left out)."""
+        256 chars and 256 tiles.  Tile cells, screen cells and animation frames pointing past the end are fixed
+        (char 0 / left out); a bad screen size is the default, short screen data is padded with char 0."""
         items = d.get("chars") if isinstance(d.get("chars"), list) else []
         n = min(MAX_CHARS, max(len(items), len(data) // CHAR_BYTES)) or 1
         cs = cls(0)
@@ -398,6 +433,11 @@ class CharSet:
             chars = t.get("chars") if isinstance(t.get("chars"), list) else []
             chars = [c if _int(c) and 0 <= c < n else 0 for c in chars[:size]]
             cs.tiles.append(Tile(chars + [0] * (size - len(chars)), _color(t.get("color"), DEFAULT_COLOR)))
+        size = d.get("screen")
+        if isinstance(size, list) and len(size) == 2 and valid_screen_size(*size):
+            cs.screen_w, cs.screen_h = size
+        cells = cs.screen_w * cs.screen_h
+        cs.screen = bytearray(c if c < n else 0 for c in (bytes(screen[:cells]) + bytes(cells))[:cells])
         anims = d.get("animations") if isinstance(d.get("animations"), list) else []
         cs.anims = [a for a in map(Animation.from_json, anims) if a is not None]
         for a in cs.anims:
@@ -538,6 +578,30 @@ def _selftest() -> int:
     assert cs.chars[2].attr == 9 and CharSet.from_dict(cs.to_dict(), cs.char_bytes()).chars[2].attr == 9
     assert CharSet.from_dict({"chars": [{"attr": "x"}, {"attr": True}, {}]}).chars[0].attr == 0
     assert len(CharSet.from_dict({}).chars) == 1 and len(CharSet.from_dict({}, bytes(8 * 300)).chars) == MAX_CHARS
+
+    # the screen
+    cs = CharSet(10)
+    assert (cs.screen_w, cs.screen_h) == DEFAULT_SCREEN and len(cs.screen) == 1000 and not any(cs.screen)
+    cs.resize_screen(3, 2)
+    cs.screen[:] = bytes([1, 2, 3, 4, 5, 6])
+    cs.resize_screen(4, 3)                                  # padded right and bottom
+    assert bytes(cs.screen) == bytes([1, 2, 3, 0, 4, 5, 6, 0, 0, 0, 0, 0])
+    cs.resize_screen(2, 1)                                  # cut right and bottom
+    assert bytes(cs.screen) == bytes([1, 2]) and (cs.screen_w, cs.screen_h) == (2, 1)
+    cs.resize_screen(3, 2)
+    cs.screen[:] = bytes([1, 2, 3, 4, 5, 6])
+    assert cs.screen_uses([5]) and not cs.screen_uses([7])
+    cs.remap_screen_chars(lambda i: None if i == 2 else i - (i > 2))
+    assert bytes(cs.screen) == bytes([1, 0, 2, 3, 4, 5])
+    blob = cs.snapshot()
+    cs.resize_screen(40, 25)
+    cs.restore(blob)
+    assert (cs.screen_w, cs.screen_h) == (3, 2) and bytes(cs.screen) == bytes([1, 0, 2, 3, 4, 5])
+    back = CharSet.from_dict(cs.to_dict(), cs.char_bytes(), bytes(cs.screen))
+    assert back.to_dict() == cs.to_dict() and back.screen == cs.screen
+    bad = CharSet.from_dict({"screen": [0, 5]}, bytes(16), bytes([1, 9, 1]))      # 2 chars: 9 is past the end
+    assert (bad.screen_w, bad.screen_h) == DEFAULT_SCREEN and bytes(bad.screen[:4]) == bytes([1, 0, 1, 0])
+    assert not valid_screen_size(1024, 65) and valid_screen_size(1024, 64) and not valid_screen_size(True, 3)
 
     print("model selftest ok")
     return 0
