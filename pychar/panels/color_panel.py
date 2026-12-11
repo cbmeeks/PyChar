@@ -9,7 +9,9 @@ Multicolor 1 ($D022) and Multicolor 2 ($D023) take any of the 16 colors and are 
 Multicolor 1 / 2 can always be picked; drawing with them on a hi-res char switches it to multicolor.
 
 On the Map Editor's Hi-Res Bitmap tab the char color pen is the bitmap's cell color: any of the 16 colors (it draws
-the 1 bits; the color brush recolors cells with it).  Multicolor 1 / 2 are grayed out there, and Color Swaps hidden.
+the 1 bits; the color brush recolors cells with it).  Multicolor 1 / 2 are grayed out there, and Color Swaps hidden.  On the Multicolor Bitmap tab every pen takes any of
+the 16 colors: 2 is color RAM (bits 11), 3 and 4 screen RAM's high / low nybble (bits 01 / 10); the background (1) is
+$D021, shared by every cell.
 
 Color Swaps (collapsed until its header is clicked): for Char color, Multicolor 1 and Multicolor 2, the two other pens
 are listed under it; clicking one swaps those two pens' pixels in the current char after a confirmation.  Multicolor
@@ -26,6 +28,11 @@ from ..constants import ACCENT, BTN_HOT, COLOR_NAMES, DIM, GRID_LINE, PANEL, TEX
 from ..model import COLORING_NAMES, PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2, PEN_NAMES, shown_color
 from ..widgets import dim, ink_for
 from .base import Panel
+
+
+def _mc_names():
+    from .hires import MC_PEN_NAMES       # (hires imports map_panel; only needed while drawing)
+    return MC_PEN_NAMES
 
 PEN_ORDER = (PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2)        # top to bottom; keys 1-4 in the same order
 PEN_KEYS = {pen: str(i + 1) for i, pen in enumerate(PEN_ORDER)}
@@ -60,7 +67,8 @@ class ColorPanel(Panel):
         view = app.char_view
         x, y = r.x + 12, r.y + 8
         hires = app.on_hires
-        char_pen = app.pen == PEN_CHAR and not hires            # (the bitmap's cell color takes all 16)
+        mc_bitmap = app.on_mc
+        char_pen = app.pen == PEN_CHAR and not (hires or mc_bitmap)     # (the bitmaps' pens take all 16)
 
         app.text("Colors  (click: set the active pen)", (x, y), DIM, app.small)
         y += 22
@@ -96,17 +104,23 @@ class ColorPanel(Panel):
                 pygame.draw.rect(scr, ACCENT, pr, 2, border_radius=4)
             ci = app.pen_slot_color(pen)
             box = pygame.Rect(pr.x + 6, pr.y + 4, pr.h - 8, pr.h - 8)
-            shown = shown_color(ci) if pen == PEN_CHAR and not hires else ci
+            shown = shown_color(ci) if pen == PEN_CHAR and not (hires or mc_bitmap) else ci
             pygame.draw.rect(scr, dim(constants.C64[shown], 0.35) if off else constants.C64[shown], box)
             pygame.draw.rect(scr, GRID_LINE, box, 1)
             name = PEN_NAMES[pen]
-            if pen == PEN_CHAR and hires:
+            if mc_bitmap:
+                name = _mc_names()[pen]
+            elif pen == PEN_CHAR and hires:
                 name = "Cell color  (hi-res bitmap)"
             elif pen == PEN_CHAR:
                 name += f"  ({COLORING_NAMES[app.set.coloring].lower()})"
             app.text(f"{PEN_KEYS[pen]}  {name}", (box.right + 8, pr.y + 1), DIM if off else TEXT, app.small)
             if off:
                 info = "not in the hi-res bitmap"
+            elif mc_bitmap:
+                info = (f"{COLOR_NAMES[ci]} ({ci})"
+                        + ("  $D021, every cell" if pen == PEN_BG else "  in each cell drawn on")
+                        + ("  (color brush on)" if app.hires_color_mode and pen != PEN_BG else ""))
             elif pen == PEN_CHAR and hires:
                 info = f"{COLOR_NAMES[ci]} ({ci}),  pixels on" + ("  (color brush on)" if app.hires_color_mode
                                                                    else "")
@@ -120,7 +134,7 @@ class ColorPanel(Panel):
             self.pen_hits.append((pr, pen))
             y += self.PEN_H
 
-        if hires:                                               # no swaps in the hi-res bitmap
+        if hires or mc_bitmap:                                  # no swaps in the bitmaps
             self.swap_hits, self.swap_header = [], pygame.Rect(0, 0, 0, 0)
         else:
             y = self.draw_swaps(x, y + 4, r.w - 24)

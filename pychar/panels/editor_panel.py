@@ -84,7 +84,7 @@ class EditorPanel(Panel):
                    ("petscii",), ("anim",), ("colorbrush",))
     PET_TIP = "PETSCII: stamp a C64 character into the char (click to show / hide)"
     ANIM_TIP = "Animation: paint with an animation (click to show / hide the list)"
-    BRUSH_TIP = ("Color brush: while on, every tool recolors the 8x8 cells it touches with the cell color instead of "
+    BRUSH_TIP = ("Color brush: while on, every tool recolors the cells it touches with the pen's color instead of "
                  "drawing pixels (right click picks up a cell's color)")
     PET_ZOOM, PET_GAP = 3, 4    # the PETSCII window: glyphs at 3x, 4 pixels apart, 16 x 16 of them
     AIR_MIN, AIR_MAX = 4, 24    # the airbrush's spray size in hi-res pixels (square: 4 x 4 to 24 x 24)
@@ -196,7 +196,7 @@ class EditorPanel(Panel):
         by, by0 = top, (self.STRIP_W - self.ICON_BTN) // 2
         self.tool_dividers = []
         on_map = self.app.workspace == "map"
-        hires = self.app.on_hires
+        hires = self.app.on_bitmap                          # (either bitmap tab)
         # no PETSCII on the map (chars are painted whole), animations are painted on the map only (not on the
         # bitmap: there the film strip is grayed out), the color brush is the bitmap's
         hidden = {"petscii"} if on_map else {"anim"}
@@ -541,9 +541,9 @@ class EditorPanel(Panel):
             self.layout_strip()
         elif action == "colorbrush":
             app.hires_color_mode = not app.hires_color_mode
-            app.status = (f"Color brush on: the tools recolor whole cells with "
-                          f"{constants.COLOR_NAMES[app.hires_color]} ({app.hires_color}); right click picks up a "
-                          f"cell's color" if app.hires_color_mode else "Color brush off: the tools draw pixels")
+            app.status = (f"Color brush on: the tools recolor the cells they touch with {app.map_panel.b.own_brush_name().removeprefix('color brush, ')}"
+                          f"; right click picks up a cell's color" if app.hires_color_mode
+                          else "Color brush off: the tools draw pixels")
         elif action == "petscii":
             if self.open_fold == "petscii":
                 self.open_fold = None
@@ -696,6 +696,8 @@ class EditorPanel(Panel):
         title = "TILE SET" if empty else f"TILE {app.tile:03d}" if tiles else f"CHAR {app.cur:03d}"
         if on_map:
             title = f"{ {'screen': 'SCREEN', 'tilemap': 'TILE MAP'}.get(app.map_tab, 'BITMAP')} {mp.b.w}x{mp.b.h}"
+            if app.map_tab == "mc":                             # (its size is in the header: a long title wraps)
+                title = "MC BITMAP"
         x = r.x + 14 + app.big.size(title)[0] + 24
         self.separators = []
         bottom = app.flow_buttons(self.buttons, x, r.y + 13, r.right - 12, w=60, h=30, wrap_x=r.x + 14,
@@ -722,7 +724,7 @@ class EditorPanel(Panel):
                 active = live and ((b.action == "grid" and mp.grid)
                                    or (b.action == "coloring" and self.menu_open(self.color_menu)))
                 b.enabled = not (b.action in ("hires", "multi", "image")
-                                 or (app.on_hires and b.action == "coloring")
+                                 or (app.on_bitmap and b.action == "coloring")
                                  or (not live and b.action in ("zoom_in", "zoom_out"))
                                  or (b.action == "zoom_in" and mp.zoom >= mp.max_zoom)
                                  or (b.action == "zoom_out" and mp.zoom <= 1))

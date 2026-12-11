@@ -19,6 +19,12 @@ names.  <Name> is the project name.
                                           (40 x 25 cells of 8 bytes, a byte a pixel row, bit 7 the leftmost pixel)
   <Name> - PyCharHiResScreenColors.bin    Its 1000 cell colors as hi-res bitmap mode reads screen RAM: the cell's
                                           color in the high nybble (1 bits), the background in the low (0 bits)
+  <Name> - PyCharMCScreen.bin             The Map Editor's multicolor bitmap: 8000 bytes, the same layout, a bit
+                                          pair a fat pixel (bits 7-6 the leftmost)
+  <Name> - PyCharMCScreenColors.bin       Its screen RAM, 1000 bytes: the colors of bit pairs 01 (high nybble) and
+                                          10 (low nybble) in each cell
+  <Name> - PyCharMCScreenColorRAM.bin     Its color RAM ($D800), 1000 bytes: the color of bit pair 11 in each cell
+                                          (the background, bit pair 00, is $D021: the set's)
 
 Self test:  python3 -m pychar.export --selftest
 """
@@ -35,6 +41,7 @@ CHARS, ATTRIBS, TILES, TILE_ATTRIBS = " - PyChars", " - PyCharAttributes_L1", " 
 MAP = " - PyCharMap"
 SCREEN = " - PyCharScreen"
 HIRES, HIRES_COLORS = " - PyCharHiResScreen", " - PyCharHiResScreenColors"
+MC, MC_COLORS, MC_COLORRAM = " - PyCharMCScreen", " - PyCharMCScreenColors", " - PyCharMCScreenColorRAM"
 
 
 def map_suffix(w: int, h: int) -> str:
@@ -50,7 +57,8 @@ def suffixes(cs: CharSet) -> list[str]:
     out = [CHARS, ATTRIBS, TILES]
     if cs.coloring == "tile":
         out.append(TILE_ATTRIBS)
-    return out + [map_suffix(cs.map_w, cs.map_h), screen_suffix(cs.screen_w, cs.screen_h), HIRES, HIRES_COLORS]
+    return out + [map_suffix(cs.map_w, cs.map_h), screen_suffix(cs.screen_w, cs.screen_h), HIRES, HIRES_COLORS,
+                  MC, MC_COLORS, MC_COLORRAM]
 
 
 def file_names(name: str, cs: CharSet) -> list[str]:
@@ -62,7 +70,8 @@ def project_name(chosen: Path) -> str:
     name = Path(chosen).name
     if name.lower().endswith(".bin"):
         name = name[:-4]
-    for s in (TILE_ATTRIBS, ATTRIBS, TILES, CHARS, HIRES_COLORS, HIRES):   # the longer ones first: " - PyChars"
+    for s in (TILE_ATTRIBS, ATTRIBS, TILES, CHARS, HIRES_COLORS, HIRES, MC_COLORRAM, MC_COLORS, MC):
+                                                                            # the longer ones first: " - PyChars"
                                                                             # starts the others
         if name.endswith(s):
             name = name[:-len(s)]
@@ -87,6 +96,9 @@ def build(cs: CharSet) -> dict[str, bytes]:
     out[screen_suffix(cs.screen_w, cs.screen_h)] = cs.shown_cells("screen")
     out[HIRES] = bytes(cs.bitmap)
     out[HIRES_COLORS] = cs.bitmap_color_bytes()
+    out[MC] = bytes(cs.mc_bitmap)
+    out[MC_COLORS] = bytes(cs.mc_screen)
+    out[MC_COLORRAM] = bytes(c & 15 for c in cs.mc_colorram)
     return out
 
 
@@ -119,7 +131,14 @@ def _selftest() -> int:
     cs.chars[1].data[:] = bytes(range(8))
     cs.chars[1].attr, cs.chars[1].color = 9, 13
     out = build(cs)
-    assert set(out) == {CHARS, ATTRIBS, TILES, " - PyCharMap(20x12)", " - PyCharScreen(40x25)", HIRES, HIRES_COLORS}
+    assert set(out) == {CHARS, ATTRIBS, TILES, " - PyCharMap(20x12)", " - PyCharScreen(40x25)", HIRES, HIRES_COLORS,
+                        MC, MC_COLORS, MC_COLORRAM}
+    assert out[MC] == bytes(8000) and out[MC_COLORS] == bytes([0x52]) * 1000 and out[MC_COLORRAM] == bytes([1]) * 1000
+    cs.set_mc_pixel(1, 2, 3)
+    cs.set_mc_color(0, 2, 9)
+    cs.set_mc_color(0, 3, 14)
+    mc = build(cs)
+    assert mc[MC][2] == 0x30 and mc[MC_COLORS][0] == 0x59 and mc[MC_COLORRAM][0] == 14
     assert out[HIRES] == bytes(8000) and out[HIRES_COLORS] == bytes([0x10]) * 1000   # white on black
     cs.set_bitmap_pixel(10, 3, 1)
     cs.set_bitmap_color(1, 7)
@@ -150,7 +169,8 @@ def _selftest() -> int:
     assert file_names("Ship", cs) == ["Ship - PyChars.bin", "Ship - PyCharAttributes_L1.bin", "Ship - PyCharTiles.bin",
                                       "Ship - PyCharTileAttributes_L1.bin", "Ship - PyCharMap(2x2).bin",
                                       "Ship - PyCharScreen(3x2).bin", "Ship - PyCharHiResScreen.bin",
-                                      "Ship - PyCharHiResScreenColors.bin"]
+                                      "Ship - PyCharHiResScreenColors.bin", "Ship - PyCharMCScreen.bin",
+                                      "Ship - PyCharMCScreenColors.bin", "Ship - PyCharMCScreenColorRAM.bin"]
     for f in file_names("Ship 2", cs) + ["Ship 2.bin", "Ship 2"]:
         assert project_name(Path("/x") / f) == "Ship 2", f
     assert project_name(Path(" - PyChars.bin")) == "untitled"

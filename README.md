@@ -61,6 +61,9 @@ replacing files, and remembers its folder separately from the project, import an
 | `<Name> - PyCharScreen(40x25).bin`    | `Map` (1x1 tiles)  | The Map Editor's screen: W x H bytes in chars, top-left first, each a char number |
 | `<Name> - PyCharHiResScreen.bin`      | (none)             | The Map Editor's hi-res bitmap: 8000 bytes, as the C64 keeps a bitmap (40 x 25 cells of 8 bytes, a byte a pixel row, bit 7 the leftmost pixel) |
 | `<Name> - PyCharHiResScreenColors.bin`| (none)             | Its 1000 cell colors as hi-res bitmap mode reads screen RAM: the cell's color in the high nybble (1 bits), the background in the low nybble (0 bits) |
+| `<Name> - PyCharMCScreen.bin`         | (none)             | The Map Editor's multicolor bitmap: 8000 bytes, the same layout, a bit pair a fat pixel (bits 7-6 the leftmost) |
+| `<Name> - PyCharMCScreenColors.bin`   | (none)             | Its screen RAM, 1000 bytes: the colors of bit pairs 01 (high nybble) and 10 (low nybble) in each cell |
+| `<Name> - PyCharMCScreenColorRAM.bin` | (none)             | Its color RAM (`$D800`), 1000 bytes: the color of bit pair 11 in each cell. Bit pair 00 is the background, `$D021` |
 
 CharPad exports either a screen map (one char a cell) or a tile map; PyChar writes both. Each map file's name
 carries its size.
@@ -99,6 +102,7 @@ A `.pychar` file is a ZIP archive, like PySprite's `.pysprite`:
 | `screen_anims.bin`, `tilemap_anims.bin` | which cells play an animation: W x H bytes each, 0 = static, k + 1 = animation k |
 | `bitmap.bin`   | the hi-res bitmap: 8000 bytes, as the C64 keeps a bitmap                                     |
 | `bitmap_colors.bin` | the hi-res bitmap's cell colors: 1000 bytes, each 0-15                                  |
+| `mc_bitmap.bin`, `mc_screen.bin`, `mc_colorram.bin` | the multicolor bitmap: 8000 bytes, then its screen RAM and color RAM, 1000 bytes each |
 
 Saving writes a temporary file first, so a failed save leaves the old file intact, and never overwrites a file
 that is not a PyChar project. Files from a newer PyChar (a higher format version) are refused.
@@ -158,8 +162,8 @@ not include the ROM. `PYCHAR_CHARGEN=/path/to/chargen` uses another copy.
 ## Map Editor
 
 The **Char Editor** / **Map Editor** / **Anim Set** buttons in the editor's toolbar switch the center of the window.
-The Map Editor has three tabs: **Screen Editor**, **Tile Map Editor** and **Hi-Res Bitmap**. Each has its own zoom
-and scroll; the first two also have their own size.
+The Map Editor has four tabs: **Screen Editor**, **Tile Map Editor**, **Hi-Res Bitmap** and **Multicolor Bitmap**.
+Each has its own zoom and scroll; the first two also have their own size.
 
 ### Screen Editor
 
@@ -240,6 +244,31 @@ bitmap is its own data, separate from the chars: drawing on it never changes the
 
 Export writes it as `<Name> - PyCharHiResScreen.bin` (the 8000 bitmap bytes) and
 `<Name> - PyCharHiResScreenColors.bin` (the 1000 cell colors, as screen RAM: color << 4 | background).
+
+### Multicolor Bitmap
+
+A C64 multicolor bitmap: 160 x 200 fat pixels (each two hi-res pixels wide) in 40 x 25 cells of 4 x 8. A pixel's bit
+pair picks its color, so each cell has three colors of its own plus the shared background:
+
+| Pen (key) | Bit pair | Its color comes from                          |
+|-----------|----------|-----------------------------------------------|
+| 1         | `00`     | the background, `$D021`, shared by every cell |
+| 2         | `11`     | the cell's color RAM (`$D800`)                |
+| 3         | `01`     | the cell's screen RAM, high nybble            |
+| 4         | `10`     | the cell's screen RAM, low nybble             |
+
+The pens are numbered as in a multicolor char. Each pen takes any of the 16 colors, and drawing with pen 2, 3 or 4
+gives the whole cell that pen's color for its bit pair. The right button draws the background. All the drawing tools
+work, as on the hi-res tab; Shift makes rectangles and circles square on screen.
+
+The **color brush** recolors the current pen's color in every cell the tool touches and leaves the pixels alone
+(with the Background pen it does nothing, the background being shared); the right button then picks up that pen's
+color from the cell. Clear turns every pixel to the background and gives every cell the default colors.
+
+Export writes three files, each copied straight to its own C64 address: `<Name> - PyCharMCScreen.bin` (the 8000
+bitmap bytes), `<Name> - PyCharMCScreenColors.bin` (the 1000 screen RAM bytes: bit pair 01's color in the high
+nybble, 10's in the low) and `<Name> - PyCharMCScreenColorRAM.bin` (the 1000 color RAM bytes: bit pair 11's color).
+Hi-res bitmap mode never reads color RAM, which is why its export has two files and this one three.
 
 ## Anim Set
 

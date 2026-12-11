@@ -8,7 +8,8 @@ Two tabs that work the same way, each on its own grid of cells (model.py), with 
   Tile Map Editor   paints tiles on the tile map (W x H tiles, 20 x 12 by default).  The brush is the current tile
                     (picking the tab shows the right panel's Tile Set).  Right button erases (tile 0).
   Hi-Res Bitmap     draws pixels on a 320 x 200 hi-res bitmap, or with the color brush recolors its 8 x 8 cells
-                    (hires.py: its board's cells are pixels, so the tools below work the same way on it).
+  Multicolor Bitmap the same on a 160 x 200 multicolor bitmap (4 x 8 cells, three colors each plus the background)
+                    (hires.py: a bitmap board's cells are pixels, so the tools below work the same way on it).
 
   pen / thick pen   stamps the brush (thick: 2 x 2 brushes); dragging stamps it again every full brush width /
                     height from where the stroke started, so tiles sit edge to edge
@@ -65,7 +66,8 @@ class Board:
     name = ""                   # for the status: "Screen", "Tile map"
     unit = ""                   # what a cell holds: "char", "tile" (also the kind of animation it plays)
     which = ""                  # its grid in the model: "screen", "tilemap"
-    grid_every = 1              # the grid's lines: every this many cells
+    grid_step = (1, 1)          # the grid's lines: every this many cells across, down
+    bitmap = False              # a bitmap tab (hires.py): pixels, a fixed size, no animations
     max_zoom_floor = MAX_ZOOM   # zooming in goes at least this far
 
     def __init__(self, panel: MapPanel):
@@ -276,15 +278,17 @@ class TileMapBoard(Board):
 class MapPanel(Panel):
     TAB_H = 36
     HEAD_H = 42                 # the Width / Height row
-    TABS = (("Screen Editor", "screen"), ("Tile Map Editor", "tilemap"), ("Hi-Res Bitmap", "hires"))
+    TABS = (("Screen Editor", "screen"), ("Tile Map Editor", "tilemap"), ("Hi-Res Bitmap", "hires"),
+            ("Multicolor Bitmap", "mc"))
     FIELD_W = 70
     BAR_W = 8                   # the scroll bars
 
     def __init__(self, app):
         super().__init__(app)
         self.tabs = [Button(label, tab) for label, tab in self.TABS]
-        from .hires import HiResBoard              # (it builds on Board, here)
-        self.boards = {"screen": ScreenBoard(self), "tilemap": TileMapBoard(self), "hires": HiResBoard(self)}
+        from .hires import HiResBoard, MCBoard     # (they build on Board, here)
+        self.boards = {"screen": ScreenBoard(self), "tilemap": TileMapBoard(self), "hires": HiResBoard(self),
+                       "mc": MCBoard(self)}
         self.ghosted: set[tuple[int, int]] = set()  # ghost spots drawn this frame (a cell is drawn once)
         self.grid = True
         self.view = pygame.Rect(0, 0, 0, 0)     # where the grid is shown
@@ -363,6 +367,9 @@ class MapPanel(Panel):
             app.hires_pen()
             app.status = ("Hi-Res Bitmap: pen 2 (cell color) draws pixels, pen 1 / right button clears them; the color "
                           "brush (under the film strip) recolors whole cells instead")
+        elif tab == "mc":
+            app.status = ("Multicolor Bitmap: pens 2-4 draw bit pairs 11 / 01 / 10 in their colors (each cell takes "
+                          "them), pen 1 / right button the background; the color brush recolors cells instead")
         elif tab == "tilemap":
             app.set_view("tiles")                   # the brush is the current tile
             app.status = ("Tile Map Editor: paint with the current tile (pick it in the Tile Set panel), right "
@@ -514,7 +521,7 @@ class MapPanel(Panel):
         # the Width / Height row
         hy = body.y + 8
         x = body.x + 14
-        hires = b.which == "hires"
+        hires = b.bitmap                                        # a bitmap tab (hi-res or multicolor)
         for which, label in (() if hires else (("w", "Width:"), ("h", "Height:"))):
             app.text(label, (x, hy + 5), DIM)
             x += app.font.size(label)[0] + 8
@@ -534,17 +541,15 @@ class MapPanel(Panel):
         if hires:                                               # a fixed size: no fields, nothing to play
             self.fields = {"w": pygame.Rect(0, 0, 0, 0), "h": pygame.Rect(0, 0, 0, 0)}
             x += 12
-            app.text(f"{b.w} x {b.h}", (x - 12, hy + 5), TEXT)
-            x += app.font.size(f"{b.w} x {b.h}")[0] + 8
-            cells_txt = "pixels,  40x25 cells of 8x8"
+            size_name, cells_txt, size_txt = b.header
+            app.text(size_name, (x - 12, hy + 5), TEXT)
+            x += app.font.size(size_name)[0] + 8
         else:
             cells_txt = f"{b.unit}s,  {b.w * b.h} cells"
         app.text(cells_txt, (x - 12, hy + 7), DIM, app.small)
         sep_x = x - 12 + app.small.size(cells_txt)[0] + 12
         pygame.draw.line(scr, GRID_LINE, (sep_x, hy + 4), (sep_x, hy + 24))
-        if hires:
-            size_txt = "9000 bytes: 8000 bitmap ($1F40) + 1000 colors ($03E8)"
-        else:
+        if not hires:
             size = b.w * b.h                                    # one byte a cell, as exported
             size_txt = f"{size} bytes (${size:04X})"
         app.text(size_txt, (sep_x + 12, hy + 7), DIM, app.small)
@@ -594,15 +599,15 @@ class MapPanel(Panel):
         scr.set_clip(v)
         pygame.draw.rect(scr, constants.C64[app.set.bg], (ox, oy, tw, th))
         b.draw_cells(scr, v)
-        g = b.grid_every
-        if self.grid and min(sw, sh) * g >= GRID_MIN:
+        gsx, gsy = b.grid_step
+        gw, gh = sw * gsx, sh * gsy
+        if self.grid and min(gw, gh) >= GRID_MIN:
             top, bottom = max(v.y, oy), min(v.bottom, oy + th)
             left, right = max(v.x, ox), min(v.right, ox + tw)
-            gw, gh = sw * g, sh * g
-            for c in range(max(1, (left - ox) // gw), min(-(-b.w // g), (right - ox) // gw + 1)):
+            for c in range(max(1, (left - ox) // gw), min(-(-b.w // gsx), (right - ox) // gw + 1)):
                 gx = ox + c * gw
                 pygame.draw.line(scr, GRID_LINE, (gx, top), (gx, bottom - 1))
-            for rr in range(max(1, (top - oy) // gh), min(-(-b.h // g), (bottom - oy) // gh + 1)):
+            for rr in range(max(1, (top - oy) // gh), min(-(-b.h // gsy), (bottom - oy) // gh + 1)):
                 gy = oy + rr * gh
                 pygame.draw.line(scr, GRID_LINE, (left, gy), (right - 1, gy))
 
@@ -681,9 +686,9 @@ class MapPanel(Panel):
         elif cell is not None:
             name = app.editor.NAMES.get(app.tool, app.tool)
             k = cell[1] * b.w + cell[0]
-            if b.which == "hires":
+            if b.bitmap:
                 self.hint = f"{b.readout(*cell)}    {name}: {b.brush_name()}  (right: " + (
-                    "pick up the cell's color)" if app.hires_color_mode else "pixels off)")
+                    "pick up the cell's color)" if app.hires_color_mode else "background)")
                 return
             here = f"x {cell[0]}  y {cell[1]}  {b.unit} {b.cells[k]}"
             link = b.links[k]
@@ -871,8 +876,10 @@ class MapPanel(Panel):
         sx, sy = (1 if x1 >= x0 else -1), (1 if y1 >= y0 else -1)
         room_x = b.w - x0 if sx > 0 else x0 + 1
         room_y = b.h - y0 if sy > 0 else y0 + 1
-        side = min(max(abs(x1 - x0), abs(y1 - y0)) + 1, room_x, room_y)
-        return x0 + sx * (side - 1), y0 + sy * (side - 1)
+        cw, ch = b.cell_px                                      # square on screen (a fat pixel is 2:1)
+        side = min(max((abs(x1 - x0) + 1) * cw, (abs(y1 - y0) + 1) * ch), room_x * cw, room_y * ch)
+        w, h = max(1, round(side / cw)), max(1, round(side / ch))
+        return x0 + sx * (w - 1), y0 + sy * (h - 1)
 
     def shape_cells(self, a, e) -> list[tuple[int, int]]:
         tool = self.app.tool
@@ -1020,10 +1027,8 @@ class MapPanel(Panel):
             return
         if app.editor.open_fold is not None:                    # painting folds the spray size away
             app.editor.open_fold = None
-        if b.which == "hires" and app.hires_color_mode and button == 3:     # the color brush: pick up a color
-            c = app.set.bitmap_colors[app.set.bitmap_cell(*cell)]
-            app.hires_color = c
-            app.status = f"Cell color: {constants.COLOR_NAMES[c]} ({c}), picked up from the cell"
+        if b.bitmap and app.hires_color_mode and button == 3:   # the color brush: pick up a color
+            app.status = b.pick(*cell)
             return
         bw, bh, values, links = b.brush()
         brush = (bw, bh, values, links) if button == 1 else (bw, bh, [0] * (bw * bh), [0] * (bw * bh))
@@ -1035,7 +1040,7 @@ class MapPanel(Panel):
             self.stroke = None
             if changed:
                 app.mark()
-                app.status = f"Filled with {b.brush_name() if button == 1 else 'the background' if b.which == 'hires' else b.unit + ' 0'} (Ctrl+Z undoes)"
+                app.status = f"Filled with {b.brush_name() if button == 1 else 'the background' if b.bitmap else b.unit + ' 0'} (Ctrl+Z undoes)"
             return
         if app.tool in SHAPES:
             self.stroke["shape"] = (cell, cell)
