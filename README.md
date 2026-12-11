@@ -59,6 +59,8 @@ replacing files, and remembers its folder separately from the project, import an
 | `<Name> - PyCharTileAttributes_L1.bin`| `TileAttribs_L1`   | Per Tile coloring only: 1 byte a tile, the tile's color        |
 | `<Name> - PyCharMap(20x12).bin`       | `Map (20x12)`      | The Map Editor's tile map: W x H bytes in tiles, top-left first, each a tile number |
 | `<Name> - PyCharScreen(40x25).bin`    | `Map` (1x1 tiles)  | The Map Editor's screen: W x H bytes in chars, top-left first, each a char number |
+| `<Name> - PyCharHiResScreen.bin`      | (none)             | The Map Editor's hi-res bitmap: 8000 bytes, as the C64 keeps a bitmap (40 x 25 cells of 8 bytes, a byte a pixel row, bit 7 the leftmost pixel) |
+| `<Name> - PyCharHiResScreenColors.bin`| (none)             | Its 1000 cell colors as hi-res bitmap mode reads screen RAM: the cell's color in the high nybble (1 bits), the background in the low nybble (0 bits) |
 
 CharPad exports either a screen map (one char a cell) or a tile map; PyChar writes both. Each map file's name
 carries its size.
@@ -95,6 +97,8 @@ A `.pychar` file is a ZIP archive, like PySprite's `.pysprite`:
 | `screen.bin`   | the Map Editor's screen: W x H bytes, row by row, each a char number (its size is in `project.json`) |
 | `tilemap.bin`  | the Map Editor's tile map: W x H bytes, row by row, each a tile number (its size is in `project.json`) |
 | `screen_anims.bin`, `tilemap_anims.bin` | which cells play an animation: W x H bytes each, 0 = static, k + 1 = animation k |
+| `bitmap.bin`   | the hi-res bitmap: 8000 bytes, as the C64 keeps a bitmap                                     |
+| `bitmap_colors.bin` | the hi-res bitmap's cell colors: 1000 bytes, each 0-15                                  |
 
 Saving writes a temporary file first, so a failed save leaves the old file intact, and never overwrites a file
 that is not a PyChar project. Files from a newer PyChar (a higher format version) are refused.
@@ -154,7 +158,8 @@ not include the ROM. `PYCHAR_CHARGEN=/path/to/chargen` uses another copy.
 ## Map Editor
 
 The **Char Editor** / **Map Editor** / **Anim Set** buttons in the editor's toolbar switch the center of the window.
-The Map Editor has two tabs: **Screen Editor** and **Tile Map Editor**. Each has its own size, zoom and scroll.
+The Map Editor has three tabs: **Screen Editor**, **Tile Map Editor** and **Hi-Res Bitmap**. Each has its own zoom
+and scroll; the first two also have their own size.
 
 ### Screen Editor
 
@@ -215,6 +220,26 @@ The **Attributes** button, left of Play, writes each char's attribute (set in th
 hex digit in the middle of the char, so collision, ladders and so on can be checked in place. 0 is not shown.
 On the tile map every char inside each tile gets its own digit. Animated cells show their current frame's. The digits
 hide when the chars are under 12 pixels on screen (zoom in), and the status bar shows the attribute under the mouse.
+
+### Hi-Res Bitmap
+
+A C64 hi-res bitmap: 320 x 200 pixels in 40 x 25 cells of 8 x 8. Each cell has its own color, any of the 16, for its
+pixels that are on; every cell shares the project background for the pixels that are off. The size is fixed. The
+bitmap is its own data, separate from the chars: drawing on it never changes the Char Set.
+
+- All of the Char Editor's drawing tools work on the whole picture: pen, thick pen, airbrush, line, rectangles,
+  circles and fill (which floods the touching pixels of the same color).
+- **Pen 2, Cell color**, turns pixels on in its color, any of the 16. A cell has one color for all its pixels, so
+  drawing in a cell gives the whole cell the pen's color. **Pen 1, Background**, turns pixels off (so does the right
+  button) and leaves the cell's color as it is; its color is the project background. The multicolor pens (3, 4) are
+  grayed out here.
+- The **color brush**, the paint brush under the film strip (which is grayed out here), is a mode for every tool:
+  while it is on, the tools recolor each 8 x 8 cell they touch with the cell color, and no pixel changes. The right
+  button then picks up the color of the cell clicked.
+- Grid (toolbar) marks the cells; Clear turns every pixel off and every cell white (it asks first).
+
+Export writes it as `<Name> - PyCharHiResScreen.bin` (the 8000 bitmap bytes) and
+`<Name> - PyCharHiResScreenColors.bin` (the 1000 cell colors, as screen RAM: color << 4 | background).
 
 ## Anim Set
 

@@ -452,9 +452,28 @@ ATTRS = [                       # a char cell with its attribute, a hex digit, i
     "pppppppppppppppp",
 ]
 
+BRUSH = [                       # a paint brush, handle up and to the right, wiping a streak of colors
+    "............ttt.",
+    "...........ttt..",
+    "..........ttt...",
+    ".........ttt....",
+    "........ttt.....",
+    ".......mmm......",
+    "......mmmm......",
+    ".....mmm#.......",
+    "....####........",
+    "...####.........",
+    "..###...........",
+    "................",
+    "yyyyyeeeeepppp..",
+    "yyyyyeeeeepppppp",
+    ".yyyyeeeeeppp...",
+    "................",
+]
+
 GRIDS = {"pen": PEN, "pen2": PEN2, "air": AIR, "line": LINE, "rect": RECT, "rectf": RECTF, "circle": CIRCLE,
          "circlef": CIRCLEF, "fill": FILL, "petscii": PETSCII, "play": PLAY, "pause": PAUSE, "stop": STOP, "anim": ANIM,
-         "attrs": ATTRS,
+         "attrs": ATTRS, "colorbrush": BRUSH,
          **EDIT_GRIDS}
 
 COLORS = {

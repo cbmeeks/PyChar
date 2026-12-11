@@ -81,9 +81,11 @@ class EditorPanel(Panel):
              "circlef": ("circlef", "Filled circle: drag the box it fits in, Shift: round (Shift+C)"),
              "fill": ("fill", "Fill (F)")}
     TOOL_GROUPS = (("draw", "draw2", "air"), ("line",), ("rect", "rectf"), ("circle", "circlef"), ("fill",),
-                   ("petscii",), ("anim",))
+                   ("petscii",), ("anim",), ("colorbrush",))
     PET_TIP = "PETSCII: stamp a C64 character into the char (click to show / hide)"
     ANIM_TIP = "Animation: paint with an animation (click to show / hide the list)"
+    BRUSH_TIP = ("Color brush: while on, every tool recolors the 8x8 cells it touches with the cell color instead of "
+                 "drawing pixels (right click picks up a cell's color)")
     PET_ZOOM, PET_GAP = 3, 4    # the PETSCII window: glyphs at 3x, 4 pixels apart, 16 x 16 of them
     AIR_MIN, AIR_MAX = 4, 24    # the airbrush's spray size in hi-res pixels (square: 4 x 4 to 24 x 24)
     AIR_TRACK = 220             # its size slider's length
@@ -111,6 +113,7 @@ class EditorPanel(Panel):
         self.tool_buttons = [Button(label, action) for action, (_, label) in self.TOOLS.items()]
         self.tool_buttons.append(Button(self.PET_TIP, "petscii"))   # not a tool: it opens the PETSCII window
         self.tool_buttons.append(Button(self.ANIM_TIP, "anim"))     # the Map Editor's: opens the animation list
+        self.tool_buttons.append(Button(self.BRUSH_TIP, "colorbrush"))  # the Hi-Res Bitmap's: a mode for the tools
         self.pet_set = 0                        # the PETSCII window: the glyph set shown (petscii.SET_NAMES)
         self.pet_advance = False                # "Insert and advance...": go to the next char after a stamp
         self.pet_cells: list[tuple[pygame.Rect, int]] = []     # (rect, screen code) of every glyph
@@ -193,11 +196,20 @@ class EditorPanel(Panel):
         by, by0 = top, (self.STRIP_W - self.ICON_BTN) // 2
         self.tool_dividers = []
         on_map = self.app.workspace == "map"
-        hidden = "petscii" if on_map else "anim"            # no PETSCII on the map (chars are painted whole), and
-        for group in self.TOOL_GROUPS:                      # animations are painted on the map only
-            if group == (hidden,):
+        hires = self.app.on_hires
+        # no PETSCII on the map (chars are painted whole), animations are painted on the map only (not on the
+        # bitmap: there the film strip is grayed out), the color brush is the bitmap's
+        hidden = {"petscii"} if on_map else {"anim"}
+        if not hires:
+            hidden.add("colorbrush")
+        for b in self.tool_buttons:
+            b.enabled = not (hires and b.action == "anim")
+        if hires and self.open_fold == "anim":
+            self.open_fold = None
+        for group in self.TOOL_GROUPS:
+            if len(group) == 1 and group[0] in hidden:
                 for b in self.tool_buttons:
-                    if b.action == hidden:
+                    if b.action == group[0]:
                         b.rect = pygame.Rect(0, 0, 0, 0)
                 continue
             for b in self.tool_buttons:
@@ -527,6 +539,11 @@ class EditorPanel(Panel):
         elif action == "anim":
             self.open_fold = None if self.open_fold == "anim" else "anim"
             self.layout_strip()
+        elif action == "colorbrush":
+            app.hires_color_mode = not app.hires_color_mode
+            app.status = (f"Color brush on: the tools recolor whole cells with "
+                          f"{constants.COLOR_NAMES[app.hires_color]} ({app.hires_color}); right click picks up a "
+                          f"cell's color" if app.hires_color_mode else "Color brush off: the tools draw pixels")
         elif action == "petscii":
             if self.open_fold == "petscii":
                 self.open_fold = None
@@ -678,7 +695,7 @@ class EditorPanel(Panel):
         # toolbar: title and buttons, wrapping under the title when the panel is narrow
         title = "TILE SET" if empty else f"TILE {app.tile:03d}" if tiles else f"CHAR {app.cur:03d}"
         if on_map:
-            title = f"{'SCREEN' if app.map_tab == 'screen' else 'TILE MAP'} {mp.b.w}x{mp.b.h}"
+            title = f"{ {'screen': 'SCREEN', 'tilemap': 'TILE MAP'}.get(app.map_tab, 'BITMAP')} {mp.b.w}x{mp.b.h}"
         x = r.x + 14 + app.big.size(title)[0] + 24
         self.separators = []
         bottom = app.flow_buttons(self.buttons, x, r.y + 13, r.right - 12, w=60, h=30, wrap_x=r.x + 14,
@@ -705,6 +722,7 @@ class EditorPanel(Panel):
                 active = live and ((b.action == "grid" and mp.grid)
                                    or (b.action == "coloring" and self.menu_open(self.color_menu)))
                 b.enabled = not (b.action in ("hires", "multi", "image")
+                                 or (app.on_hires and b.action == "coloring")
                                  or (not live and b.action in ("zoom_in", "zoom_out"))
                                  or (b.action == "zoom_in" and mp.zoom >= mp.max_zoom)
                                  or (b.action == "zoom_out" and mp.zoom <= 1))
@@ -741,9 +759,14 @@ class EditorPanel(Panel):
             if not b.rect.w:                                    # PETSCII on the map
                 continue
             active = (b.action == app.tool or b.action == self.open_fold == "petscii"
-                      or (b.action == "anim" and (self.open_fold == "anim" or app.map_anim[app.map_tab] is not None)))
-            app.draw_icon_button(b, icon(self.TOOLS[b.action][0] if b.action in self.TOOLS else b.action, active),
-                                 active)
+                      or (b.action == "anim" and b.enabled
+                          and (self.open_fold == "anim" or app.map_anim.get(app.map_tab) is not None))
+                      or (b.action == "colorbrush" and app.hires_color_mode))
+            mark = icon(self.TOOLS[b.action][0] if b.action in self.TOOLS else b.action, active)
+            if not b.enabled:                                   # the film strip on the bitmap: grayed out
+                mark = mark.copy()
+                mark.set_alpha(70)
+            app.draw_icon_button(b, mark, active)
         for x0, x1, y in self.tool_dividers:
             pygame.draw.line(scr, GRID_LINE, (x0, y), (x1, y))
         if on_map:                                              # the map editor draws the rest (map_panel.py)
