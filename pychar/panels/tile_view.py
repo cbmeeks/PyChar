@@ -174,6 +174,7 @@ class TileView:
         for rect, t in self.hits:
             if rect.collidepoint(pos):
                 self.app.set_tile(t)
+                self.app.brush_picked()
                 return
 
     def show(self, t: int) -> None:

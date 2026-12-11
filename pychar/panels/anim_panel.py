@@ -26,7 +26,7 @@ from .. import constants, filedialog
 from ..gif import frame_delays, safe_name, write_gif
 from ..constants import ACCENT, BAR, BTN, BTN_HOT, DIM, GRID_LINE, PANEL, CHAR_H, CHAR_W, TEXT, UI_BG, WARN
 from ..icons import icon
-from ..model import CLOCKS, MAX_DELAY, Animation, frame_seconds
+from ..model import CLOCKS, MAX_DELAY, Animation, frame_seconds, play_order
 from ..widgets import Button
 from .base import Panel
 
@@ -239,14 +239,17 @@ class AnimPanel(Panel):
             return
 
         def delete() -> None:
+            self.app.set.remap_anim_links(i)
             del self.app.set.anims[i]
+            self.app.map_anim = {k: (None if v is None or v == i else v - (v > i)) for k, v in self.app.map_anim.items()}
             self.chosen = {k: (c if c is None or c < i else c - 1 if c > i else None) for k, c in self.chosen.items()}
             self.choose(None)
             self.sync()
             self.app.mark()
             self.app.status = f"Deleted animation {a.name} (Ctrl+Z undoes)"
-        self.app.confirm([f"Delete the animation {a.name} ({len(a.frames)} frames)?  The chars stay as they are."],
-                         delete)
+        note = ("  Map Editor cells painted with it keep its first frame." if self.app.set.anim_used(i) else "")
+        self.app.confirm([f"Delete the animation {a.name} ({len(a.frames)} frames)?  The chars stay as they are."
+                          + note], delete)
 
     def add_frames(self) -> None:
         a = self.anim
@@ -304,8 +307,7 @@ class AnimPanel(Panel):
 
     def sequence(self, a: Animation) -> list[int]:
         """The frames in the order they play once round: with Ping-Pong, there and back (the ends once each)."""
-        f = list(a.frames)
-        return f + f[-2:0:-1] if self.app.set.pingpong and len(f) > 2 else f
+        return play_order(a, self.app.set.pingpong)
 
     def write_anim(self, a: Animation, path: Path) -> str | None:
         """Write one animation as a GIF.  Returns an error message, or None."""

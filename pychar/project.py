@@ -1,4 +1,4 @@
-"""The PyChar project file (.pychar): one file holding the whole char set, its tiles, animations and screen.
+"""The PyChar project file (.pychar): one file holding the whole char set, its tiles, animations, screen and tile map.
 
 It is a ZIP archive (like PySprite's .pysprite), so it can grow (maps, previews, ...) without a new container:
   mimetype        first entry, stored uncompressed: "application/x-pychar"
@@ -9,10 +9,14 @@ It is a ZIP archive (like PySprite's .pysprite), so it can grow (maps, previews,
                    "tiles": [{"chars": [index, ...], "color": n}, ...],   W * H chars each, row by row; only
                                                                           written when there are tiles
                    "screen": [w, h],                                the Screen Editor's size, in chars
+                   "tilemap": [w, h],                               the Tile Map Editor's size, in tiles
                    "animations": [{"name": "<name>", "type": "char" | "tile", "frames": [index, ...]}, ...],
                    "playback": {"clock": "ntsc" | "pal", "delay": 0-99, "pingpong": bool}}
   chars.bin       the chars as the C64 keeps them: 8 bytes each, char i at offset i * 8
   screen.bin      the Screen Editor's cells: W x H bytes, row by row, each a char index
+  tilemap.bin     the Tile Map Editor's cells: W x H bytes, row by row, each a tile index
+  screen_anims.bin, tilemap_anims.bin
+                  which cells play an animation: W x H bytes each, 0 = static, k + 1 = animation k
 Readers ignore entries they don't know.  A file with a higher "version" than this code knows is refused.
 
 Saving never overwrites a file that is not a PyChar project (so a CharPad file can't be clobbered), and writes a
@@ -66,6 +70,9 @@ def save_project(cs: CharSet, path: Path) -> str | None:
             z.writestr("project.json", json.dumps(meta, indent=2) + "\n")
             z.writestr("chars.bin", cs.char_bytes())
             z.writestr("screen.bin", bytes(cs.screen))
+            z.writestr("tilemap.bin", bytes(cs.tilemap))
+            z.writestr("screen_anims.bin", bytes(cs.screen_anim))
+            z.writestr("tilemap_anims.bin", bytes(cs.map_anim))
         os.replace(tmp, path)
         tmp = None
     except OSError as e:
@@ -91,6 +98,8 @@ def load_project(path: Path) -> tuple[CharSet | None, str | None]:
             meta = json.loads(z.read("project.json")) if "project.json" in names else {}
             data = z.read("chars.bin") if "chars.bin" in names else b""
             screen = z.read("screen.bin") if "screen.bin" in names else b""
+            tilemap = z.read("tilemap.bin") if "tilemap.bin" in names else b""
+            links = [z.read(n) if n in names else b"" for n in ("screen_anims.bin", "tilemap_anims.bin")]
     except OSError as e:
         return None, f"Cannot read {path}: {e.strerror or e}"
     except zipfile.BadZipFile:
@@ -102,7 +111,7 @@ def load_project(path: Path) -> tuple[CharSet | None, str | None]:
     version = meta.get("version", 1)
     if isinstance(version, int) and version > VERSION:
         return None, f"{path.name} is from a newer PyChar (format version {version}; this one reads {VERSION})"
-    cs = CharSet.from_dict(meta, data, screen)
+    cs = CharSet.from_dict(meta, data, screen, tilemap, *links)
     cs.path = path
     return cs, None
 
@@ -120,6 +129,9 @@ def _selftest() -> int:
     cs.clock, cs.delay, cs.pingpong = "pal", 60, True
     cs.resize_screen(7, 3)
     cs.screen[:] = bytes(range(19, -1, -1)) + b"\x04"
+    cs.resize_map(2, 3)
+    cs.tilemap[:] = bytes([2, 1, 0, 1, 2, 2])
+    cs.screen_anim[5], cs.map_anim[3] = 1, 2
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         assert save_project(cs, td / "a") is None and cs.path == td / "a.pychar"
@@ -128,6 +140,8 @@ def _selftest() -> int:
         assert back.char_bytes() == cs.char_bytes() and back.tiles[0].chars == [4, 0, 1, 2, 3, 4]
         assert back.chars[4].attr == 11 and back.chars[3].attr == 0
         assert back.screen == cs.screen and (back.screen_w, back.screen_h) == (7, 3)
+        assert back.tilemap == cs.tilemap and (back.map_w, back.map_h) == (2, 3)
+        assert back.screen_anim == cs.screen_anim and back.map_anim == cs.map_anim and back.map_anim[3] == 2
         assert back.anims[1].kind == "tile" and back.clock == "pal" and back.coloring == "tile"
         with zipfile.ZipFile(td / "a.pychar") as z:
             assert z.namelist()[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED

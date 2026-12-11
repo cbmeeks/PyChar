@@ -22,7 +22,7 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/color_panel     left:   the 16 colors, the pens, Color Swaps, the palette chooser
   panels/editor_panel    center: the Char Editor (the magnified char or tile), its toolbar and tool columns
   panels/color_menu      the toolbar's Coloring menu: Per Project / Per Tile / Per Char
-  panels/map_panel       center, right of the drawing tools: the Map Editor (Screen Editor; Tile Map Editor later)
+  panels/map_panel       center, right of the drawing tools: the Map Editor (Screen Editor, Tile Map Editor)
   panels/anim_panel      center, in place of the grid: the Anim Set (char and tile animations; gif.py: export)
   panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
@@ -62,7 +62,8 @@ Tile Set tab: Add (from W x H selected chars, else blank unused chars), Insert, 
        that, no drawing).
 Toolbar: Hi-res / Multicolor, Zoom, Coloring menu, Grid, Image menu (reference image to trace; Space Move Image,
        middle drag / Ctrl+wheel move and zoom it), Clear;  Char Editor / Map Editor / Anim Set switch the center
-Map Editor: two tabs, Screen Editor and Tile Map Editor (coming later).  The Screen Editor paints whole chars on a
+Map Editor: two tabs, Screen Editor and Tile Map Editor, each with its own size, zoom and scroll.  The Screen Editor
+       paints whole chars on a
        W x H screen (40 x 25 by default; Width / Height at the top resize it: the right / bottom are cut or padded
        with char 0, Enter / Tab / a click elsewhere applies, Esc reverts; 1-1024 a side, at most 65536 cells).  The
        brush is the current char, or on the Tile Set tab the current tile (its chars, top-left at the mouse).  Left
@@ -71,6 +72,15 @@ Map Editor: two tabs, Screen Editor and Tile Map Editor (coming later).  The Scr
        from where they start (fill floods touching cells holding the same char).  Wheel zooms around the mouse,
        middle drag (or the bars) pans, G / Grid toggles the char grid, + / - zoom, Clear empties the screen.  No
        PETSCII, edit column, pens, modes or reference image there.  Saved with the project, undone with the rest.
+       The Tile Map Editor works the same way with tiles: a W x H map of tiles (20 x 12 by default, the same
+       limits), the brush is the current tile (the tab shows the right panel's Tile Set), right erases (tile 0),
+       the grid is a line at every tile edge.  Inserting / deleting tiles keeps the map showing the same tiles
+       (deleting one it shows asks first; those cells show tile 0).
+       Animations: the film strip under the tools lists the tab's animations (char animations on the screen, tile
+       animations on the tile map); pick one to paint with it (one cell each, every tool works; picking a char /
+       tile in the right panel, or the same animation again, goes back).  Play / Stop (top right, left of the zoom)
+       run every animated cell at the Anim Set's clock / timer / Ping-Pong; stopped, they show their first frame
+       (marked in a corner).  Export writes the first frames.  The header shows the size in bytes (one a cell).
 Anim Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
        Rename, Delete an animation; Add Frame adds the chars selected in the right panel (or the current tile)
        after the selected frame and moves on to the next; Remove Frame.  Play / Pause / Stop (Space plays or
@@ -97,8 +107,8 @@ Import (top bar, Ctrl+I): a CharPad project (.ctm, CharPad 1.0 to 3.x: format ve
 Export (top bar): raw .bin files in CharPad's export layouts, so a game loading CharPad's files only needs the new
        names: "<Name> - PyChars.bin" (8 bytes a char), "- PyCharAttributes_L1.bin" (1 byte a char, MMMM:CCCC),
        "- PyCharTiles.bin" (W x H bytes a tile; empty without tiles), "- PyCharTileAttributes_L1.bin" (Per Tile
-       coloring only: 1 byte a tile, its color), "- PyCharMap(20x12).bin" (tile maps come later: 240 zero
-       bytes), "- PyCharScreen(WxH).bin" (the Map Editor's screen: W x H bytes, a char number each, top-left first).
+       coloring only: 1 byte a tile, its color), "- PyCharMap(WxH).bin" (the Map Editor's tile map: W x H bytes,
+       a tile number each, top-left first), "- PyCharScreen(WxH).bin" (the Map Editor's screen: W x H bytes, a char number each, top-left first).
        <Name> comes from the file picked in the dialog; asks before replacing; the folder is remembered.
 Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.

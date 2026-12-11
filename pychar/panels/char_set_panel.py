@@ -191,6 +191,7 @@ class CharSetPanel(Panel):
         mods = pygame.key.get_mods()
         for rect, i in self.hits:
             if rect.collidepoint(pos):
+                self.app.brush_picked()
                 if mods & pygame.KMOD_SHIFT:
                     self.app.select_range(i)
                 elif mods & pygame.KMOD_CTRL:

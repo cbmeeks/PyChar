@@ -414,8 +414,28 @@ PETSCII = [                     # four PETSCII characters: club, heart / spade, 
     "................",
 ]
 
+ANIM = [                        # a strip of film: sprocket holes along both edges, three frames
+    "................",
+    "................",
+    "pppppppppppppppp",
+    "p.pp.pp.pp.pp.pp",
+    "pppppppppppppppp",
+    "p....p....p....p",
+    "p.mm.p.m..p..m.p",
+    "p.mm.p..m.p.m..p",
+    "p.mm.p.m..p..m.p",
+    "p.mm.p..m.p.m..p",
+    "p....p....p....p",
+    "pppppppppppppppp",
+    "p.pp.pp.pp.pp.pp",
+    "pppppppppppppppp",
+    "................",
+    "................",
+]
+
 GRIDS = {"pen": PEN, "pen2": PEN2, "air": AIR, "line": LINE, "rect": RECT, "rectf": RECTF, "circle": CIRCLE,
-         "circlef": CIRCLEF, "fill": FILL, "petscii": PETSCII, "play": PLAY, "pause": PAUSE, "stop": STOP, **EDIT_GRIDS}
+         "circlef": CIRCLEF, "fill": FILL, "petscii": PETSCII, "play": PLAY, "pause": PAUSE, "stop": STOP, "anim": ANIM,
+         **EDIT_GRIDS}
 
 COLORS = {
     "#": (20, 20, 26),
