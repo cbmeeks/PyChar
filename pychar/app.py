@@ -1208,18 +1208,19 @@ class App:
                                           lambda t: self.export_to(self.resolve(t, ext=False)) if t
                                           else "Enter a file name"))
 
-    def export_mc_prg(self) -> None:
-        """Export the multicolor bitmap as a C64 program that shows it (prg.py)."""
+    def export_bitmap_prg(self) -> None:
+        """Export the open tab's bitmap (hi-res or multicolor) as a C64 program that shows it (prg.py)."""
         name = self.set.path.stem if self.set.path else "untitled"
-        start = self.last_export_dir / f"{name}{prg.SUFFIX}"
-        self.ask_file(lambda: filedialog.ask_save("Export the multicolor bitmap as a C64 program", start,
-                                                  filedialog.PRG_FILTERS),
-                      self.export_mc_prg_to,
-                      lambda: self.prompt("Export the multicolor bitmap as a C64 program (.prg)", str(start),
-                                          lambda t: self.export_mc_prg_to(self.resolve(t, ext=False)) if t
-                                          else "Enter a file name"))
+        hires = self.on_hires
+        what = "the hi-res bitmap" if hires else "the multicolor bitmap"
+        start = self.last_export_dir / f"{name}{prg.HIRES_SUFFIX if hires else prg.SUFFIX}"
+        done = lambda p: self.export_bitmap_prg_to(p, hires)
+        self.ask_file(lambda: filedialog.ask_save(f"Export {what} as a C64 program", start, filedialog.PRG_FILTERS),
+                      done,
+                      lambda: self.prompt(f"Export {what} as a C64 program (.prg)", str(start),
+                                          lambda t: done(self.resolve(t, ext=False)) if t else "Enter a file name"))
 
-    def export_mc_prg_to(self, chosen: Path) -> str | None:
+    def export_bitmap_prg_to(self, chosen: Path, hires: bool = False) -> str | None:
         path = Path(chosen)
         if path.suffix.lower() != ".prg":
             path = path.with_name(path.name + ".prg")
@@ -1230,12 +1231,13 @@ class App:
 
         def write() -> None:
             try:
-                path.write_bytes(prg.mc_bitmap_prg(self.set))
+                path.write_bytes((prg.hires_bitmap_prg if hires else prg.mc_bitmap_prg)(self.set))
             except OSError as e:
                 self.warn(f"Not exported: {e}")
                 return
             self.last_export_dir = path.parent
-            self.status = (f"Exported {path.name}: LOAD it and RUN on the C64 to show the multicolor bitmap "
+            self.status = (f"Exported {path.name}: LOAD it and RUN on the C64 to show the "
+                           f"{'hi-res' if hires else 'multicolor'} bitmap "
                            "(a key goes back to BASIC)")
 
         if path.exists():

@@ -25,8 +25,8 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/map_panel       center, right of the drawing tools: the Map Editor (Screen Editor, Tile Map Editor)
   panels/hires           the Map Editor's bitmap tabs: Hi-Res Bitmap (320 x 200, a color for each 8 x 8 cell) and
                          Multicolor Bitmap (160 x 200, three colors for each 4 x 8 cell)
-  panels/mc_import       the Multicolor Bitmap's Import Image window (bitmap_import.py: the picture's conversion)
-  prg.py                 Export PRG: a C64 program that shows the multicolor bitmap
+  panels/image_import    the bitmap tabs' Import Image window (bitmap_import.py: the picture's conversion)
+  prg.py                 Export PRG: a C64 program that shows the hi-res or multicolor bitmap
   panels/anim_panel      center, in place of the grid: the Anim Set (char and tile animations; gif.py: export)
   panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
@@ -92,7 +92,8 @@ Map Editor: four tabs, Screen Editor, Tile Map Editor (each with its own size), 
        8 x 8 cell takes it: one color a cell), pen 1 / the right button turns them off (in the bitmap's own
        background: each bitmap tab has its own, not the project's); no multicolor pens.  The color brush (the paint
        brush under the film strip) makes every tool recolor the 8 x 8 cells it touches instead (right click: pick
-       up a cell's color).  Grid marks the cells; Clear turns everything off and white (asks first).
+       up a cell's color).  Grid marks the cells; Clear turns everything off and white (asks first).  Import
+       Image and Export PRG as on the Multicolor Bitmap tab (below), each cell getting one color of its own.
        Multicolor Bitmap (fourth tab): a fixed 160 x 200 multicolor bitmap (fat pixels; 4 x 8 cells), its own
        data.  Pen 1 draws bit pair 00 (its own background, shared by its cells), 2 draws 11 (color RAM), 3 draws 01 (screen RAM
        high nybble), 4 draws 10 (low nybble); each takes any of the 16 colors and gives the cell drawn on that

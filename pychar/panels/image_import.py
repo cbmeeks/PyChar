@@ -1,11 +1,11 @@
-"""The Multicolor Bitmap tab's Import Image window: how to fit and color a picture, then which picture.
+"""The bitmap tabs' Import Image window (Hi-Res and Multicolor Bitmap): how to fit and color a picture, then which.
 
 A small window under the Import Image button (an App.popup that stays open while clicked in):
   Fitting     Fit, keep proportions / Stretch to fill / Fill and crop
   Dithering   None (flat: pixel art, logos) / Dithered (Floyd-Steinberg: photos)
   Choose Image...  closes it and asks for the file (PNG; other pictures pygame reads work too);  Cancel / Esc
 The choices are remembered between sessions (history.json).  The conversion is bitmap_import.py's; the picture
-replaces the multicolor bitmap (after asking, unless it is empty) as one undo step, and sets the bitmap's own
+replaces the open tab's bitmap (after asking, unless it is empty) as one undo step, and sets that bitmap's own
 background.
 """
 from __future__ import annotations
@@ -24,10 +24,18 @@ PNG_FILTERS = [("PNG images (*.png)", "*.png *.PNG")] + filedialog.IMAGE_FILTERS
 DITHERS = (("none", "None  (pixel art, logos)"), ("dither", "Dithered  (photos)"))
 
 
-class McImportWindow:
+class ImageImportWindow:
     def __init__(self, map_panel):
         self.mp = map_panel
         self.app = map_panel.app
+
+    @property
+    def hires(self) -> bool:
+        return self.app.on_hires
+
+    @property
+    def what(self) -> str:
+        return "the hi-res bitmap" if self.hires else "the multicolor bitmap"
 
     # ---- the choices (remembered) ----
 
@@ -78,7 +86,7 @@ class McImportWindow:
         pygame.draw.rect(scr, PANEL, r, border_radius=6)
         pygame.draw.rect(scr, ACCENT, r, 2, border_radius=6)
         app.text("Import Image", (r.x + 12, r.y + 8), TEXT)
-        app.text("to the multicolor bitmap", (r.x + 12 + app.font.size("Import Image ")[0], r.y + 10), DIM, app.small)
+        app.text("to " + self.what, (r.x + 12 + app.font.size("Import Image ")[0], r.y + 10), DIM, app.small)
         pygame.draw.line(scr, GRID_LINE, (r.x + 8, r.y + 34), (r.right - 8, r.y + 34))
         items = self.items()
         app.text("Fitting", (r.x + 12, items[0][0].y - 18), DIM, app.small)
@@ -128,14 +136,15 @@ class McImportWindow:
     def ask(self) -> None:
         app = self.app
         start = app.history.folder("mc_import_dir", app.last_image_dir)
-        app.ask_file(lambda: filedialog.ask_open("Import an image to the multicolor bitmap", start, PNG_FILTERS),
+        what = self.what
+        app.ask_file(lambda: filedialog.ask_open(f"Import an image to {what}", start, PNG_FILTERS),
                      self.chosen,
-                     lambda: app.prompt("Image to convert to the multicolor bitmap (PNG)", str(start) + os.sep,
+                     lambda: app.prompt(f"Image to convert to {what} (PNG)", str(start) + os.sep,
                                         lambda t: self.chosen(Path(os.path.expanduser(t))) if t
                                         else "Enter a file name"))
 
     def chosen(self, path: Path) -> str | None:
-        """Convert the picture at path and put it in the multicolor bitmap (asking first unless that is empty).
+        """Convert the picture at path and put it in the open tab's bitmap (asking first unless that is empty).
         An error message (also shown) when it can't be read."""
         app, cs = self.app, self.app.set
         path = Path(path)
@@ -145,26 +154,38 @@ class McImportWindow:
             return err
         app.history.remember("mc_import_dir", path.parent)
         fit, dither = self.fit, self.dither
-        rows = bitmap_import.fitted(src, fit)
+        hires, what = self.hires, self.what
+        rows = bitmap_import.fitted(src, fit, hires)
         palette = [tuple(c) for c in constants.C64]
-        bitmap, screen, colorram, bg, stats = bitmap_import.convert(rows, palette, dither)
+        if hires:
+            bitmap, colors, bg, stats = bitmap_import.convert_hires(rows, palette, dither)
+        else:
+            bitmap, screen, colorram, bg, stats = bitmap_import.convert(rows, palette, dither)
         w, h = src.get_size()
 
         def put() -> None:
-            cs.mc_bitmap[:] = bitmap
-            cs.mc_screen[:] = screen
-            cs.mc_colorram[:] = colorram
-            cs.mc_bg = bg
+            if hires:
+                cs.bitmap[:] = bitmap
+                cs.bitmap_colors[:] = colors
+                cs.bitmap_bg = bg
+            else:
+                cs.mc_bitmap[:] = bitmap
+                cs.mc_screen[:] = screen
+                cs.mc_colorram[:] = colorram
+                cs.mc_bg = bg
             app.mark()
             over = stats["cells_over"]
             app.status = (f"Imported {path.name} ({w} x {h}, {bitmap_import.FIT_NAMES[fit].lower()}"
                           f"{', dithered' if dither else ''}): background {COLOR_NAMES[bg]} ({bg})"
-                          + (f";  {over} cells had more than 4 colors (the nearest kept)" if over else
-                             ";  every cell fit in 4 colors"))
+                          + (f";  {over} cells had more than {n} colors (the nearest kept)" if over else
+                             f";  every cell fit in {n} colors"))
 
+        n = 2 if hires else 4
         dflt = MC_COLORS[0] << 4 | MC_COLORS[1]
-        if not any(cs.mc_bitmap) and set(cs.mc_screen) == {dflt} and set(cs.mc_colorram) == {MC_COLORS[2]}:
+        empty = (not any(cs.bitmap) and set(cs.bitmap_colors) == {1} if hires else
+                 not any(cs.mc_bitmap) and set(cs.mc_screen) == {dflt} and set(cs.mc_colorram) == {MC_COLORS[2]})
+        if empty:
             put()
         else:
-            app.confirm([f"Replace the multicolor bitmap with {path.name}?  (Undo brings it back.)"], put)
+            app.confirm([f"Replace {what} with {path.name}?  (Undo brings it back.)"], put)
         return None

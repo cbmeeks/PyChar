@@ -305,11 +305,11 @@ class MapPanel(Panel):
                              Button("Stop: back to the first frames", "stop")]
         self.show_attrs = False                 # Attributes: each char's attribute over the map (both tabs)
         self.attr_button = Button("Attributes: show each char's attribute in hex (0 is not shown)", "attrs")
-        self.import_button = Button("Import Image: convert a picture (PNG) to the multicolor bitmap", "importimg")
-        self.prg_button = Button("Export PRG: a C64 program that shows the multicolor bitmap (LOAD, RUN; "
+        self.import_button = Button("Import Image: convert a picture (PNG) to this bitmap", "importimg")
+        self.prg_button = Button("Export PRG: a C64 program that shows this bitmap (LOAD, RUN; "
                                  "a key goes back to BASIC)", "exportprg")
-        from .mc_import import McImportWindow
-        self.import_window = McImportWindow(self)
+        from .image_import import ImageImportWindow
+        self.import_window = ImageImportWindow(self)
         self.attr_fonts: dict[int, pygame.font.Font] = {}
         self.attr_digits: dict[tuple[int, int], tuple[pygame.Surface, pygame.Surface]] = {}
         self.list_scroll = 0                    # the animation list (the film strip's window)
@@ -567,22 +567,22 @@ class MapPanel(Panel):
         if hires:
             for pb in self.play_buttons + [self.attr_button]:
                 pb.rect = pygame.Rect(0, 0, 0, 0)
-            if app.map_tab == "mc":                                 # | Import Image | zoom
-                pygame.draw.line(scr, GRID_LINE, (sep2, hy + 2), (sep2, hy + 26))
-                ib = self.import_button
-                ib.rect = pygame.Rect(bx - 34, hy - 1, 34, 30)
-                open_ = self.app.popup is not None and self.app.popup.get("owner") is self.import_window
-                pygame.draw.rect(scr, ACCENT if open_ else BTN_HOT if ib.rect.collidepoint(mouse) else BAR, ib.rect,
-                                 border_radius=5)
-                mark = pygame.transform.smoothscale(icon("importimg", open_), (20, 20))
-                scr.blit(mark, mark.get_rect(center=ib.rect.center))
-                pb = self.prg_button                                # | Export PRG  Import Image | zoom
-                pb.rect = pygame.Rect(ib.rect.x - 4 - 34, hy - 1, 34, 30)
-                pygame.draw.rect(scr, BTN_HOT if pb.rect.collidepoint(mouse) else BAR, pb.rect, border_radius=5)
-                mark = pygame.transform.smoothscale(icon("exportprg"), (20, 20))
-                scr.blit(mark, mark.get_rect(center=pb.rect.center))
-                sep5 = pb.rect.x - 12
-                pygame.draw.line(scr, GRID_LINE, (sep5, hy + 2), (sep5, hy + 26))
+            # | Export PRG  Import Image | zoom   (the bitmap tabs)
+            pygame.draw.line(scr, GRID_LINE, (sep2, hy + 2), (sep2, hy + 26))
+            ib = self.import_button
+            ib.rect = pygame.Rect(bx - 34, hy - 1, 34, 30)
+            open_ = self.app.popup is not None and self.app.popup.get("owner") is self.import_window
+            pygame.draw.rect(scr, ACCENT if open_ else BTN_HOT if ib.rect.collidepoint(mouse) else BAR, ib.rect,
+                             border_radius=5)
+            mark = pygame.transform.smoothscale(icon("importimg", open_), (20, 20))
+            scr.blit(mark, mark.get_rect(center=ib.rect.center))
+            pb = self.prg_button                                # | Export PRG  Import Image | zoom
+            pb.rect = pygame.Rect(ib.rect.x - 4 - 34, hy - 1, 34, 30)
+            pygame.draw.rect(scr, BTN_HOT if pb.rect.collidepoint(mouse) else BAR, pb.rect, border_radius=5)
+            mark = pygame.transform.smoothscale(icon("exportprg"), (20, 20))
+            scr.blit(mark, mark.get_rect(center=pb.rect.center))
+            sep5 = pb.rect.x - 12
+            pygame.draw.line(scr, GRID_LINE, (sep5, hy + 2), (sep5, hy + 26))
         else:
             pygame.draw.line(scr, GRID_LINE, (sep2, hy + 2), (sep2, hy + 26))
             for pb in reversed(self.play_buttons):
@@ -1024,7 +1024,7 @@ class MapPanel(Panel):
                     self.play() if pb.action == "play" else self.stop()
                     return
             if self.prg_button.rect.collidepoint(pos):
-                app.export_mc_prg()
+                app.export_bitmap_prg()
                 return
             if self.import_button.rect.collidepoint(pos):
                 self.import_window.open()
