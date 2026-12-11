@@ -2,18 +2,24 @@
 
 Layouts from CharPad C64 Pro 3.69's manual ("CTM File Format, Version 1-9").  Version byte at [3]; 82 is V8 (the
 manual: "8, or 82 due to an earlier discontinued prototype").  Numbers are LSB first; counts are stored minus one.
-  V1   20-byte header: bg [4-6], char color [7], coloring [8], MC mode [9], chars-1 [$e] (8 bit), tiles-1 [$f];
-       chars (8 bytes), tiles (4 x 4, 8-bit cells), cell colors (per tile cell), tile colors (per tile), map
+  V1   20-byte header: bg [4-6], char color [7], coloring [8], MC mode [9], map W [$a,$b], H [$c,$d],
+       chars-1 [$e] (8 bit), tiles-1 [$f]; chars (8 bytes), tiles (4 x 4, 8-bit cells), cell colors (per tile
+       cell), tile colors (per tile), map (8-bit cells)
   V2   as V1, but chars-1 [$e,$f] 16 bit, tiles-1 [$10], tile size [$11] (square); chars are 9 bytes (the 9th the
-       material), 16-bit tile cells, tile colors, cell colors, map
+       material), 16-bit tile cells, tile colors, cell colors, map (map W / H as V1; the cell size, 8 or 16 bits,
+       is read from what is left of the file: no sample to check against)
   V3   as V2 plus CHAREX [$12]; chars 8 bytes, tiles (absent when CHAREX), cell attributes MMMMCCCC, tile colors, map
-  V4   24-byte header: MC mode [9], chars-1 [$a,$b], tiles-1 [$c], tile W [$d], H [$e], CHAREX [$13];
-       chars, char attributes MMMMCCCC, tiles (absent when CHAREX), cell attributes, tile colors, map
+  V4   24-byte header: MC mode [9], chars-1 [$a,$b], tiles-1 [$c], tile W [$d], H [$e], map W [$f,$10],
+       H [$11,$12], CHAREX [$13]; chars, char attributes MMMMCCCC, tiles (absent when CHAREX), cell attributes,
+       tile colors, map (8-bit cells)
   V5   20-byte header: flags [9] (b0 tile system, b1 CHAREX, b2 MC mode), chars-1 [$a,$b], tiles-1 [$c,$d],
-       tile W [$e], H [$f]; chars, char attributes, tiles (absent when CHAREX), tile colors, map
+       tile W [$e], H [$f], map W [$10,$11], H [$12,$13]; chars, char attributes, tiles (absent when CHAREX),
+       tile colors, map (16-bit cells)
   V6   10-byte header: bg [4-6], char color [7], coloring [8], flags [9] (b0 MC mode, b1 tile system); then blocks
        (each after a 2-byte marker $DA $Bn): chars (count-1, 8 bytes each), char attributes MMMMCCCC, tiles
-       (count-1, W, H, 16-bit cells), tile colors (per tile coloring), tile tags, tile names, map
+       (count-1, W, H, 16-bit cells), tile colors (per tile coloring), tile tags (a byte a tile) and tile names (a
+       zero-ended string a tile; both only with the tile system), map (W, H: 16 bits each, not minus one; 16-bit
+       cells)
   V7   12-byte header: bg [4-7], char color [8], coloring [9], display mode [$a], flags [$b] (b0 tile system);
        blocks as V6
   V8   14-byte header: display mode [4], coloring [5], flags [6] (b0 tile system), bg [7-$a], base colors [$b-$d]
@@ -24,9 +30,13 @@ Coloring: 0 per project, 1 per tile, 2 per char (V1-V4: per tile cell, read here
 color of the first tile cell showing it, or V4's char attribute).  Display mode: 0 text hi-res, 1 text multicolor,
 2 ECM, 3 bitmap hi-res, 4 bitmap multicolor.
 
+The map's cells are tiles with the tile system on, chars without it (its size is in the header up to V5, in its own
+block from V6 on).  Every map lies at the very end of the file.
+
 PyChar keeps the chars (at most 256), their materials (as attributes), the colors and the coloring, background and
-multicolor 1 / 2, the tiles (at most 256, at most 8 x 8) and the tile size.  Not kept: the map, tile names and tags,
-$D024.  PyChar shows chars the way multicolor text mode does (bit 3 of a char color: multicolor), so a hi-res or ECM
+multicolor 1 / 2, the tiles (at most 256, at most 8 x 8) and the tile size, and the map: a tile map becomes the Map
+Editor's tile map, a char map its screen (at most 1024 a side and 65536 cells; cells past the last tile / char
+show 0).  Not kept: tile names and tags, $D024.  PyChar shows chars the way multicolor text mode does (bit 3 of a char color: multicolor), so a hi-res or ECM
 project's colors 8-15 become 0-7, and the bitmap modes' colors are approximated.
 
 Self test:  python3 -m pychar.charpad --selftest [folders...]   (folders: also read every .ctm in them)
@@ -36,7 +46,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .constants import CHAR_BYTES, MAX_CHARS, MAX_TILES
+from .constants import CHAR_BYTES, MAX_CHARS, MAX_SCREEN_CELLS, MAX_SCREEN_SIDE, MAX_TILES
 from .model import COLORING_NAMES, MAX_TILE, Char, CharSet, Tile
 
 EXT = ".ctm"
@@ -92,6 +102,9 @@ class _Project:
         self.tile_w = self.tile_h = 0
         self.tiles: list[list[int]] = []
         self.tile_colors: list[int] | None = None
+        self.map_w = self.map_h = 0
+        self.map_cells: list[int] | None = None   # W x H, row by row: tiles (tile system on) or chars
+        self.map_note = ""                        # why the map was not read, when it wasn't
 
 
 def _header(raw: bytes, n: int, name: str) -> None:
@@ -198,6 +211,15 @@ def _old(raw: bytes, v: int, name: str) -> _Project:
         p.char_colors = _first_cell_colors(p, cell_colors, size)
     if p.coloring == "char" and p.char_colors is None:
         p.char_colors = [p.color] * nchars
+    mw, mh = {4: (0xF, 0x11), 5: (0x10, 0x12)}.get(v, (0xA, 0xC))
+    p.map_w, p.map_h = raw[mw] | raw[mw + 1] << 8, raw[mh] | raw[mh + 1] << 8
+    n = p.map_w * p.map_h
+    left = len(raw) - r.pos
+    size = {1: 1, 4: 1, 5: 2}.get(v) or (2 if left >= 2 * n else 1)
+    if n and left >= size * n:
+        p.map_cells = list(r.take(n)) if size == 1 else r.cells16(n)
+    elif n:
+        p.map_note = "its map is cut short (not imported)"
     return p
 
 
@@ -265,6 +287,19 @@ def _new(raw: bytes, v: int, name: str) -> _Project:
                              for t in range(ntiles)]
     elif p.coloring == "tile":
         p.coloring = "project"
+    try:
+        if tilesys:
+            r.marker()
+            r.take(ntiles)                                  # tags
+            r.marker()
+            for _ in range(ntiles):                         # names: zero-ended strings
+                while r.u8():
+                    pass
+        r.marker()
+        p.map_w, p.map_h = r.u16(), r.u16()
+        p.map_cells = r.cells16(p.map_w * p.map_h)
+    except CharPadError:
+        p.map_note = "its map is cut short (not imported)"
     return p
 
 
@@ -323,12 +358,46 @@ def _to_set(p: _Project, name: str) -> tuple[CharSet, str]:
             notes.append(f"{lost} tile cells showed chars past {MAX_CHARS - 1} (now char 0)")
     elif cs.coloring == "tile":
         cs.coloring = "project"
-    notes.append("the map, tile names / tags and $D024 are not imported")
+    map_info = _map(p, cs, notes)
+    notes.append("tile names / tags and $D024 are not imported")
     tiles = f"{len(cs.tiles)} tiles {cs.tile_w}x{cs.tile_h}" if cs.tiles else "no tiles"
     version = f"V{p.version}"
-    info = (f"CharPad {version}, {len(cs.chars)} chars, {tiles}, {COLORING_NAMES[cs.coloring]}, {MODES[p.mode]}"
-            + "; " + "; ".join(notes))
+    info = (f"CharPad {version}, {len(cs.chars)} chars, {tiles}, {map_info}, {COLORING_NAMES[cs.coloring]}, "
+            f"{MODES[p.mode]}; " + "; ".join(notes))
     return cs, info
+
+
+def _map(p: _Project, cs: CharSet, notes: list[str]) -> str:
+    """Put the project's map into the set: a tile map (tile system on) as the tile map, a char map as the screen.
+    Returns how it is described."""
+    if p.map_note:
+        notes.append(p.map_note)
+    if p.map_cells is None or not p.map_w or not p.map_h:
+        return "no map"
+    tiles = bool(p.tiles)
+    w = min(p.map_w, MAX_SCREEN_SIDE)
+    h = min(p.map_h, MAX_SCREEN_SIDE, MAX_SCREEN_CELLS // w)
+    if (w, h) != (p.map_w, p.map_h):
+        notes.append(f"map {p.map_w} x {p.map_h} cut to {w} x {h}")
+    limit = len(cs.tiles) if tiles else len(cs.chars)
+    cells, lost = bytearray(w * h), 0
+    for y in range(h):
+        for x in range(w):
+            c = p.map_cells[y * p.map_w + x]
+            if c >= limit:
+                lost += 1
+                c = 0
+            cells[y * w + x] = c
+    what = "tile" if tiles else "char"
+    if lost:
+        notes.append(f"{lost} map cells showed {what}s past {limit - 1} (now {what} 0)")
+    if tiles:
+        cs.resize_map(w, h)
+        cs.tilemap[:] = cells
+        return f"a {w}x{h} tile map"
+    cs.resize_screen(w, h)
+    cs.screen[:] = cells
+    return f"a {w}x{h} char map (as the screen)"
 
 
 def parse(raw: bytes, name: str = "file") -> tuple[CharSet, str]:
@@ -416,6 +485,26 @@ def _selftest(folders: list[str]) -> int:
     cs, info = parse(rawb)
     assert len(cs.chars) == 256 and (cs.tile_w, cs.tile_h) == (8, 8) and cs.tiles[0].chars[:2] == [0, 1]
     assert "300" in info and "10 x 10" in info and "char 0" in info
+    # maps: V9's (a 2 x 1 tile map: 1, 0 above), V1's 8-bit tile map, V5's 16-bit char map (no tiles) as the screen
+    cs, info = parse(raw9)
+    assert (cs.map_w, cs.map_h) == (1, 1) and bytes(cs.tilemap) == b"\0" and "1x1 tile map" in info
+    raw9m = raw9[:-8] + bytes([0xDA, 0xB6]) + _u16(2) + _u16(1) + _cells([1, 5])     # the map block replaced
+    cs, info = parse(raw9m)
+    assert (cs.map_w, cs.map_h) == (2, 1) and bytes(cs.tilemap) == bytes([1, 0]) and "1 map cells showed tiles" in info
+    head1 = b"CTM\x01" + bytes([0, 1, 2, 3, 0, 1]) + _u16(3) + _u16(2) + bytes([3, 1]) + bytes(4)
+    raw1 = head1 + data + bytes(range(16)) + bytes([0, 1] * 8) + bytes([1, 0, 1, 1, 1, 0])
+    cs, info = parse(raw1)
+    assert (cs.map_w, cs.map_h) == (3, 2) and bytes(cs.tilemap) == bytes([1, 0, 1, 1, 1, 0]), info
+    head5 = b"CTM\x05" + bytes([0, 1, 2, 3, 0, 0b100]) + _u16(3) + _u16(0) + bytes([1, 1]) + _u16(2) + _u16(2)
+    cs, info = parse(head5 + data + bytes(4) + _cells([3, 2, 1, 7]))
+    assert cs.tiles == [] and (cs.screen_w, cs.screen_h) == (2, 2) and bytes(cs.screen) == bytes([3, 2, 1, 0])
+    assert "char map" in info and "1 map cells showed chars" in info
+    cs, info = parse(head5 + data + bytes(4) + _cells([3, 2]))               # cut short: the rest is still read
+    assert "cut short" in info and not any(cs.screen) and len(cs.chars) == 4
+    big = (b"CTM\x07" + bytes([0, 1, 2, 3, 5, 0, 0, 0]) + _blocks(_u16(3) + data, bytes(4))
+           + bytes([0xDA, 0xB2]) + _u16(2000) + _u16(100) + bytes(2000 * 100 * 2))
+    cs, info = parse(big)
+    assert (cs.screen_w, cs.screen_h) == (1024, 64) and "2000 x 100 cut to 1024 x 64" in info
     # errors
     for bad in (b"XYZ", b"CTM\x0a" + bytes(40), raw9[:40], b"CTM\x09"):
         try:

@@ -98,11 +98,13 @@ Attributes (under the grid): 16 squares 0-F, CharPad's "materials".  The current
        Saved in the project; exported later as CharPad's L1 byte MMMM:CCCC (attribute : color RAM, the color nybble
        only under Per Char coloring, else 0).  The L2 byte (CharPad's bitmap modes) is not implemented.
 Import (top bar, Ctrl+I): a CharPad project (.ctm, CharPad 1.0 to 3.x: format versions 1-9).  Its chars, materials
-       (as attributes), colors, coloring method, background / multicolor 1 / 2, tiles and tile size; not its map,
-       tile names / tags or $D024.  At most 256 chars / 256 tiles / 8 x 8 tiles (the rest is cut, and said so);
-       hi-res and ECM colors 8-15 show as 0-7, bitmap colors are approximated.  Then: New project (unsaved: Save
-       asks for a .pychar), or Append (its chars after this set's, in the colors they showed; its tiles too when
-       this set has none or the same tile size; one undo step), or Cancel.  The .ctm is only read, never written.
+       (as attributes), colors, coloring method, background / multicolor 1 / 2, tiles and tile size, and its map
+       (a tile map becomes the Map Editor's tile map, a char map, from a project without tiles, its screen); not
+       tile names / tags or $D024.  At most 256 chars / 256 tiles / 8 x 8 tiles, maps at most 1024 a side and
+       65536 cells (the rest is cut, and said so); hi-res and ECM colors 8-15 show as 0-7, bitmap colors are
+       approximated.  Then: New project (with the map; unsaved: Save asks for a .pychar), or Append (its chars
+       after this set's, in the colors they showed; its tiles too when this set has none or the same tile size;
+       not its map: this project's maps stay; one undo step), or Cancel.  The .ctm is only read, never written.
        The import dialog remembers its own folder (history.json).
 Export (top bar): raw .bin files in CharPad's export layouts, so a game loading CharPad's files only needs the new
        names: "<Name> - PyChars.bin" (8 bytes a char), "- PyCharAttributes_L1.bin" (1 byte a char, MMMM:CCCC),
