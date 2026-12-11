@@ -142,10 +142,10 @@ def _selftest() -> int:
     assert out[HIRES] == bytes(8000) and out[HIRES_COLORS] == bytes([0x10]) * 1000   # white on black
     cs.set_bitmap_pixel(10, 3, 1)
     cs.set_bitmap_color(1, 7)
-    cs.bg = 6
+    cs.bitmap_bg, cs.bg = 6, 3                              # the bitmap's own background, not the set's
     out = build(cs)
     assert out[HIRES][8 + 3] == 0x20 and out[HIRES_COLORS][:2] == bytes([0x16, 0x76])
-    cs.bg = 0
+    cs.bitmap_bg = cs.bg = 0
     out = build(cs)
     assert out[" - PyCharScreen(40x25)"] == bytes(1000)
     assert out[CHARS][8:16] == bytes(range(8)) and len(out[CHARS]) == 32

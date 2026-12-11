@@ -19,6 +19,7 @@ IMPORT_FILTERS = [("CharPad projects (*.ctm)", "*.ctm *.CTM"), ("All files", "*"
 IMAGE_FILTERS = [("Images (*.png *.jpg *.jpeg *.gif *.bmp *.tga *.webp)",
                   "*.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.gif *.GIF *.bmp *.BMP *.tga *.TGA *.webp *.WEBP"),
                  ("All files", "*")]
+PRG_FILTERS = [("C64 programs (*.prg)", "*.prg *.PRG"), ("All files", "*")]
 BIN_FILTERS = [("C64 binary files (*.bin)", "*.bin *.BIN"), ("All files", "*")]
 GIF_FILTERS = [("GIF images (*.gif)", "*.gif *.GIF"), ("All files", "*")]
 

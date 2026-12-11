@@ -471,9 +471,47 @@ BRUSH = [                       # a paint brush, handle up and to the right, wip
     "................",
 ]
 
+IMPORT_IMG = [                  # a picture (hills and a sun) with an arrow coming into it from above
+    "......pp........",
+    "......pp........",
+    "......pp........",
+    "....pppppp......",
+    ".....pppp.......",
+    "......pp........",
+    "pppppppppppppppp",
+    "p..............p",
+    "p.........yy...p",
+    "p.........yy...p",
+    "p....e.........p",
+    "p...eee.....m..p",
+    "p..eeeee...mmm.p",
+    "p.eeeeeeemmmmmmp",
+    "peeeeeeeeemmmmmp",
+    "pppppppppppppppp",
+]
+
+EXPORT_PRG = [                  # a picture with an arrow going out of it, up
+    "......pp........",
+    ".....pppp.......",
+    "....pppppp......",
+    "......pp........",
+    "......pp........",
+    "......pp........",
+    "pppppppppppppppp",
+    "p..............p",
+    "p.........yy...p",
+    "p.........yy...p",
+    "p....e.........p",
+    "p...eee.....m..p",
+    "p..eeeee...mmm.p",
+    "p.eeeeeeemmmmmmp",
+    "peeeeeeeeemmmmmp",
+    "pppppppppppppppp",
+]
+
 GRIDS = {"pen": PEN, "pen2": PEN2, "air": AIR, "line": LINE, "rect": RECT, "rectf": RECTF, "circle": CIRCLE,
          "circlef": CIRCLEF, "fill": FILL, "petscii": PETSCII, "play": PLAY, "pause": PAUSE, "stop": STOP, "anim": ANIM,
-         "attrs": ATTRS, "colorbrush": BRUSH,
+         "attrs": ATTRS, "colorbrush": BRUSH, "importimg": IMPORT_IMG, "exportprg": EXPORT_PRG,
          **EDIT_GRIDS}
 
 COLORS = {

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pygame
 
-from . import charpad, constants, export, filedialog, palette, petscii, project
+from . import charpad, constants, export, filedialog, palette, petscii, prg, project
 from .appicon import make_icon
 from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DEFAULT_MAP,
                         DEFAULT_SCREEN, DIM, GRID_LINE, MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
@@ -776,6 +776,8 @@ class App:
         cs = self.set
         if pen == PEN_CHAR and self.on_hires:
             return self.hires_color
+        if pen == PEN_BG and self.on_bitmap:                # each bitmap has its own background
+            return cs.mc_bg if self.on_mc else cs.bitmap_bg
         if pen != PEN_BG and self.on_mc:
             return self.mc_colors[pen]
         if pen == PEN_CHAR:
@@ -789,6 +791,18 @@ class App:
 
     def set_pen_color(self, pen: int, c: int) -> None:
         cs = self.set
+        if pen == PEN_BG and self.on_bitmap:                # the bitmap's own background, not the project's
+            c &= 15
+            if self.pen_slot_color(pen) == c:
+                return
+            if self.on_mc:
+                cs.mc_bg = c
+            else:
+                cs.bitmap_bg = c
+            self.mark()
+            self.status = (f"{'Multicolor' if self.on_mc else 'Hi-res'} bitmap background: {COLOR_NAMES[c]} ({c})  "
+                           f"(its own $D021; the project's background stays)")
+            return
         if pen != PEN_BG and self.on_mc:
             from .panels.hires import MC_PEN_NAMES
             self.mc_colors[pen] = c & 15
@@ -1193,6 +1207,42 @@ class App:
                       lambda: self.prompt("Export for the C64: the chars file (the others go next to it)", str(start),
                                           lambda t: self.export_to(self.resolve(t, ext=False)) if t
                                           else "Enter a file name"))
+
+    def export_mc_prg(self) -> None:
+        """Export the multicolor bitmap as a C64 program that shows it (prg.py)."""
+        name = self.set.path.stem if self.set.path else "untitled"
+        start = self.last_export_dir / f"{name}{prg.SUFFIX}"
+        self.ask_file(lambda: filedialog.ask_save("Export the multicolor bitmap as a C64 program", start,
+                                                  filedialog.PRG_FILTERS),
+                      self.export_mc_prg_to,
+                      lambda: self.prompt("Export the multicolor bitmap as a C64 program (.prg)", str(start),
+                                          lambda t: self.export_mc_prg_to(self.resolve(t, ext=False)) if t
+                                          else "Enter a file name"))
+
+    def export_mc_prg_to(self, chosen: Path) -> str | None:
+        path = Path(chosen)
+        if path.suffix.lower() != ".prg":
+            path = path.with_name(path.name + ".prg")
+        if not path.parent.is_dir():
+            msg = f"Not exported: {path.parent} is not a folder"
+            self.warn(msg)
+            return msg
+
+        def write() -> None:
+            try:
+                path.write_bytes(prg.mc_bitmap_prg(self.set))
+            except OSError as e:
+                self.warn(f"Not exported: {e}")
+                return
+            self.last_export_dir = path.parent
+            self.status = (f"Exported {path.name}: LOAD it and RUN on the C64 to show the multicolor bitmap "
+                           "(a key goes back to BASIC)")
+
+        if path.exists():
+            self.confirm([f"{path.name} already exists in {path.parent}.  Replace it?"], write)
+        else:
+            write()
+        return None
 
     def export_to(self, chosen: Path) -> str | None:
         folder, name = Path(chosen).parent, export.project_name(chosen)
