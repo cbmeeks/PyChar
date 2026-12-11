@@ -13,8 +13,10 @@ The Image menu (image_menu.py) puts a reference image under the grid to trace (r
 Image; middle drag and Ctrl+wheel move / zoom it at any time.  The Coloring menu (color_menu.py) picks where the char
 color comes from: Per Project, Per Tile or Per Char.
 
-The toolbar's Char Editor / Animation Set buttons switch the workspace.  In the Animation Set workspace only the
-toolbar is drawn here (its char buttons grayed out); the animation editor (anim_panel.py) takes the space below.
+The toolbar's Char Editor / Map Editor / Anim Set buttons switch the workspace.  In the Anim Set workspace only the
+toolbar is drawn here (its char buttons grayed out); the animation editor (anim_panel.py) takes the space below.  In
+the Map Editor workspace the toolbar and the drawing tools stay (no PETSCII, no edit column; Hi-res, Multicolor and
+Image grayed out; Zoom, Grid and Clear act on the screen) and the map editor (map_panel.py) takes the rest.
 
 Left of the grid: the drawing tools (grouped under dividers: pens and the airbrush, line, rectangles, circles, fill,
 PETSCII; clicking the selected airbrush again opens a side window with its spray size slider, 4 x 4 to 24 x 24),
@@ -146,7 +148,8 @@ class EditorPanel(Panel):
                         Button("Zoom -", "zoom_out"), Button("Zoom +", "zoom_in"),
                         Button("Coloring", "coloring", menu=True), Button("Grid", "grid"),
                         Button("Image", "image", menu=True), Button("Clear", "clear"),
-                        Button("Char Editor", "ws_char"), Button("Animation Set", "ws_anim")]
+                        Button("Char Editor", "ws_char"), Button("Map Editor", "ws_map"),
+                        Button("Anim Set", "ws_anim")]
         self.color_button = self.buttons[4]
         self.color_menu = ColorMenu(self)
         self.image_button = self.buttons[6]
@@ -187,13 +190,33 @@ class EditorPanel(Panel):
         step = self.ICON_BTN + 8
         by, by0 = top, (self.STRIP_W - self.ICON_BTN) // 2
         self.tool_dividers = []
+        on_map = self.app.workspace == "map"
         for group in self.TOOL_GROUPS:
+            if on_map and group == ("petscii",):            # no PETSCII on the map: chars are painted whole
+                for b in self.tool_buttons:
+                    if b.action == "petscii":
+                        b.rect = pygame.Rect(0, 0, 0, 0)
+                self.tool_dividers.pop()
+                continue
             for b in self.tool_buttons:
                 if b.action in group:
                     b.rect = pygame.Rect(r.x + by0, by, self.ICON_BTN, self.ICON_BTN)
                     by += step
             self.tool_dividers.append((r.x + 6, r.x + self.STRIP_W - 6, by + self.GROUP_SEP // 2 - 4))
             by += self.GROUP_SEP
+        if on_map:                                          # no edit column on the map
+            for b in self.edit_buttons:
+                b.rect = pygame.Rect(0, 0, 0, 0)
+            self.edit_dividers = []
+            self.strip_w = self.STRIP_W
+            self.fold_rect = pygame.Rect(0, 0, 0, 0)
+            if self.open_fold not in (None, "air"):
+                self.open_fold = None
+            if self.open_fold is None:
+                return
+            parent = next(b for b in self.tool_buttons if b.action == "air")
+            self.layout_air(parent.rect.right + 14, parent.rect.y)
+            return
         col, y = 1, top
         self.edit_dividers = []
         for group in self.edit_groups:
@@ -219,14 +242,8 @@ class EditorPanel(Panel):
         if self.open_fold == "petscii":
             self.layout_petscii(x, y)
             return
-        if self.open_fold == "air":                     # the airbrush's spray size: a label over a slider
-            self.air_track = pygame.Rect(x + 10, y + 36, self.AIR_TRACK, 8)
-            box = pygame.Rect(x, y, self.AIR_TRACK + 20, 64).inflate(12, 12).move(-6, 0)
-            box.y = y - 6
-            W, H = self.app.screen.get_size()
-            dx, dy = min(0, W - 8 - box.right), min(0, H - 36 - box.bottom)
-            self.air_track.move_ip(dx, dy)
-            self.fold_rect = box.move(dx, dy)
+        if self.open_fold == "air":
+            self.layout_air(x, y)
             return
         if self.open_fold == "rotate":                  # angles | custom, the options below
             for b in row[:-1]:
@@ -253,6 +270,16 @@ class EditorPanel(Panel):
             b.rect.move_ip(dx, dy)
         if self.open_fold == "rotate":
             self.rot_sep = (self.rot_sep[0] + dx, self.rot_sep[1] + dy, self.rot_sep[2] + dy)
+        self.fold_rect = box.move(dx, dy)
+
+    def layout_air(self, x: int, y: int) -> None:
+        """The airbrush's spray size, right of its button: a label over a slider."""
+        self.air_track = pygame.Rect(x + 10, y + 36, self.AIR_TRACK, 8)
+        box = pygame.Rect(x, y, self.AIR_TRACK + 20, 64).inflate(12, 12).move(-6, 0)
+        box.y = y - 6
+        W, H = self.app.screen.get_size()
+        dx, dy = min(0, W - 8 - box.right), min(0, H - 36 - box.bottom)
+        self.air_track.move_ip(dx, dy)
         self.fold_rect = box.move(dx, dy)
 
     def layout_petscii(self, x: int, y: int) -> None:
@@ -485,8 +512,10 @@ class EditorPanel(Panel):
                 app.set_tool("air")
                 self.open_fold = "air"
             self.layout_strip()
-        elif action in ("ws_char", "ws_anim"):
-            app.set_workspace("anim" if action == "ws_anim" else "char")
+        elif action in ("ws_char", "ws_map", "ws_anim"):
+            app.set_workspace(action[3:])
+        elif app.workspace == "map" and action in ("zoom_in", "zoom_out", "grid", "clear"):
+            app.map_panel.do(action)
         elif action == "petscii":
             if self.open_fold == "petscii":
                 self.open_fold = None
@@ -630,18 +659,24 @@ class EditorPanel(Panel):
         empty = self.no_tiles
         lay = self.lay
         anim = app.workspace == "anim"
-        if self.stroke is not None and app.tool == "air" and not empty and not anim:
+        on_map = app.workspace == "map"
+        mp = app.map_panel
+        if self.stroke is not None and app.tool == "air" and not empty and app.workspace == "char":
             self.spray(lay)
 
         # toolbar: title and buttons, wrapping under the title when the panel is narrow
         title = "TILE SET" if empty else f"TILE {app.tile:03d}" if tiles else f"CHAR {app.cur:03d}"
+        if on_map:
+            title = f"SCREEN {app.set.screen_w}x{app.set.screen_h}" if mp.active else "TILE MAP"
         x = r.x + 14 + app.big.size(title)[0] + 24
         self.separators = []
         bottom = app.flow_buttons(self.buttons, x, r.y + 13, r.right - 12, w=60, h=30, wrap_x=r.x + 14,
                                   groups=self.group_starts, group_gap=self.GROUP_GAP, separators=self.separators)
         self.center_workspace_buttons(r.right - 12)
         self.tool_h = max(self.TOOL_H, bottom - r.y + 12)
-        if not anim:
+        if on_map:
+            self.layout_strip()
+        elif not anim:
             self.fit(lay)
         tb = pygame.Rect(r.x, r.y, r.w, self.tool_h - 8)
         pygame.draw.rect(scr, PANEL, tb)
@@ -652,7 +687,17 @@ class EditorPanel(Panel):
         for b in self.buttons:
             if b.action.startswith("ws_"):
                 b.enabled = True
-                app.draw_button(b, b.action == ("ws_anim" if anim else "ws_char"))
+                app.draw_button(b, b.action == "ws_" + app.workspace)
+                continue
+            if on_map:
+                live = mp.active
+                active = live and ((b.action == "grid" and mp.grid)
+                                   or (b.action == "coloring" and self.menu_open(self.color_menu)))
+                b.enabled = not (b.action in ("hires", "multi", "image")
+                                 or (not live and b.action in ("zoom_in", "zoom_out", "grid", "clear"))
+                                 or (b.action == "zoom_in" and mp.zoom >= mp.max_zoom)
+                                 or (b.action == "zoom_out" and mp.zoom <= 1))
+                app.draw_button(b, active)
                 continue
             active = not anim and (
                      (b.action == "hires" and not mc and not empty) or (b.action == "multi" and mc and not empty)
@@ -666,7 +711,9 @@ class EditorPanel(Panel):
         for sx, sy in self.separators:
             pygame.draw.line(scr, GRID_LINE, (sx, sy + 3), (sx, sy + 26))
         zr = next(b.rect for b in self.buttons if b.action == "zoom_in")
-        if not empty and not anim:
+        if on_map and mp.active:
+            app.text(f"{mp.zoom}x", (zr.x + 4, zr.bottom + 1), DIM, app.small)
+        elif not empty and not anim and not on_map:
             app.text(f"{self.zoom}x", (zr.x + 4, zr.bottom + 1), DIM, app.small)
         cr = self.color_button.rect
         app.text(COLORING_NAMES[app.set.coloring], (cr.x + 4, cr.bottom + 1), DIM, app.small)
@@ -680,11 +727,18 @@ class EditorPanel(Panel):
         pygame.draw.rect(scr, PANEL, strip)
         pygame.draw.line(scr, UI_BG, (strip.x + self.STRIP_W, strip.y), (strip.x + self.STRIP_W, strip.bottom - 1))
         for b in self.tool_buttons:
+            if not b.rect.w:                                    # PETSCII on the map
+                continue
             active = b.action == app.tool or b.action == self.open_fold == "petscii"
             app.draw_icon_button(b, icon(self.TOOLS[b.action][0] if b.action in self.TOOLS else b.action, active),
                                  active)
         for x0, x1, y in self.tool_dividers:
             pygame.draw.line(scr, GRID_LINE, (x0, y), (x1, y))
+        if on_map:                                              # the map editor draws the rest (map_panel.py)
+            mouse = pygame.mouse.get_pos()
+            tip = next((b for b in self.tool_buttons if b.rect.collidepoint(mouse)), None)
+            self.hint = tip.label if tip is not None else ""
+            return
         for b in self.edit_buttons:
             active = b.action == self.open_fold
             app.draw_icon_button(b, icon(b.action, active), active)
@@ -847,7 +901,7 @@ class EditorPanel(Panel):
         return hover
 
     def center_workspace_buttons(self, right_edge: int) -> None:
-        """Char Editor / Animation Set: centered between the separator after Clear and right_edge, when they share
+        """Char Editor / Map Editor / Anim Set: centered between the separator after Clear and right_edge, when they share
         Clear's row (when the toolbar wraps they stay where flow_buttons put them)."""
         clear = next(b for b in self.buttons if b.action == "clear")
         ws = [b for b in self.buttons if b.action.startswith("ws_")]
@@ -925,10 +979,15 @@ class EditorPanel(Panel):
     def click(self, pos, button: int) -> None:
         anim = self.app.workspace == "anim"
         for b in ([] if anim else self.tool_buttons) + self.buttons:
-            if button == 1 and b.enabled and b.rect.collidepoint(pos):
+            if button == 1 and b.enabled and b.rect.w and b.rect.collidepoint(pos):
                 self.do(b.action)
                 return
         if anim:
+            return
+        if self.app.workspace == "map":                         # only the toolbar, the tools and the spray size
+            if self.open_fold == "air" and button == 1 and self.fold_rect.collidepoint(pos):
+                self.air_drag = True
+                self.air_slide(pos[0])
             return
         if self.fold_rect.collidepoint(pos):                    # the open folded group: never paints beneath
             if self.open_fold == "air" and button == 1:
@@ -1081,6 +1140,8 @@ class EditorPanel(Panel):
             return
         if self.open_fold == "air" and self.fold_rect.collidepoint(pos):
             self.set_air(self.air_w + d)
+            return
+        if app.workspace == "map":
             return
         if self.no_tiles:
             return

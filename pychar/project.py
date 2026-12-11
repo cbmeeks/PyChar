@@ -1,4 +1,4 @@
-"""The PyChar project file (.pychar): one file holding the whole char set, its tiles and animations.
+"""The PyChar project file (.pychar): one file holding the whole char set, its tiles, animations and screen.
 
 It is a ZIP archive (like PySprite's .pysprite), so it can grow (maps, previews, ...) without a new container:
   mimetype        first entry, stored uncompressed: "application/x-pychar"
@@ -8,9 +8,11 @@ It is a ZIP archive (like PySprite's .pysprite), so it can grow (maps, previews,
                                                                     the attribute 0-15 (CharPad's material)
                    "tiles": [{"chars": [index, ...], "color": n}, ...],   W * H chars each, row by row; only
                                                                           written when there are tiles
+                   "screen": [w, h],                                the Screen Editor's size, in chars
                    "animations": [{"name": "<name>", "type": "char" | "tile", "frames": [index, ...]}, ...],
                    "playback": {"clock": "ntsc" | "pal", "delay": 0-99, "pingpong": bool}}
   chars.bin       the chars as the C64 keeps them: 8 bytes each, char i at offset i * 8
+  screen.bin      the Screen Editor's cells: W x H bytes, row by row, each a char index
 Readers ignore entries they don't know.  A file with a higher "version" than this code knows is refused.
 
 Saving never overwrites a file that is not a PyChar project (so a CharPad file can't be clobbered), and writes a
@@ -63,6 +65,7 @@ def save_project(cs: CharSet, path: Path) -> str | None:
             z.writestr(zipfile.ZipInfo("mimetype"), MIMETYPE, compress_type=zipfile.ZIP_STORED)
             z.writestr("project.json", json.dumps(meta, indent=2) + "\n")
             z.writestr("chars.bin", cs.char_bytes())
+            z.writestr("screen.bin", bytes(cs.screen))
         os.replace(tmp, path)
         tmp = None
     except OSError as e:
@@ -87,6 +90,7 @@ def load_project(path: Path) -> tuple[CharSet | None, str | None]:
                 return None, f"{path.name} is not a PyChar project"
             meta = json.loads(z.read("project.json")) if "project.json" in names else {}
             data = z.read("chars.bin") if "chars.bin" in names else b""
+            screen = z.read("screen.bin") if "screen.bin" in names else b""
     except OSError as e:
         return None, f"Cannot read {path}: {e.strerror or e}"
     except zipfile.BadZipFile:
@@ -98,7 +102,7 @@ def load_project(path: Path) -> tuple[CharSet | None, str | None]:
     version = meta.get("version", 1)
     if isinstance(version, int) and version > VERSION:
         return None, f"{path.name} is from a newer PyChar (format version {version}; this one reads {VERSION})"
-    cs = CharSet.from_dict(meta, data)
+    cs = CharSet.from_dict(meta, data, screen)
     cs.path = path
     return cs, None
 
@@ -114,6 +118,8 @@ def _selftest() -> int:
     cs.bg, cs.mc1, cs.mc2, cs.color, cs.coloring, cs.palette = 6, 2, 9, 12, "tile", "metroid"
     cs.anims = [Animation("run", "char", [0, 4, 0]), Animation("tiles", "tile", [2, 1])]
     cs.clock, cs.delay, cs.pingpong = "pal", 60, True
+    cs.resize_screen(7, 3)
+    cs.screen[:] = bytes(range(19, -1, -1)) + b"\x04"
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         assert save_project(cs, td / "a") is None and cs.path == td / "a.pychar"
@@ -121,6 +127,7 @@ def _selftest() -> int:
         assert err is None and back.to_dict() == cs.to_dict() and back.path == td / "a.pychar", err
         assert back.char_bytes() == cs.char_bytes() and back.tiles[0].chars == [4, 0, 1, 2, 3, 4]
         assert back.chars[4].attr == 11 and back.chars[3].attr == 0
+        assert back.screen == cs.screen and (back.screen_w, back.screen_h) == (7, 3)
         assert back.anims[1].kind == "tile" and back.clock == "pal" and back.coloring == "tile"
         with zipfile.ZipFile(td / "a.pychar") as z:
             assert z.namelist()[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED

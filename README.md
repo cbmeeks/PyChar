@@ -53,7 +53,11 @@ replacing files, and remembers its folder separately from the project, import an
 | `<Name> - PyCharAttributes_L1.bin`    | `CharAttribs_L1`   | 1 byte a char, `MMMM:CCCC`: the attribute, then the char's color RAM value under Per Char coloring (else 0) |
 | `<Name> - PyCharTiles.bin`            | `Tiles`            | W x H bytes a tile, top-left first, each a char number (0 bytes when there are no tiles) |
 | `<Name> - PyCharTileAttributes_L1.bin`| `TileAttribs_L1`   | Per Tile coloring only: 1 byte a tile, the tile's color        |
-| `<Name> - PyCharMap(20x12).bin`       | `Map (20x12)`      | W x H bytes in tiles, top-left first. Maps come later: for now 240 zero bytes |
+| `<Name> - PyCharMap(20x12).bin`       | `Map (20x12)`      | W x H bytes in tiles, top-left first. Tile maps come later: for now 240 zero bytes |
+| `<Name> - PyCharScreen(40x25).bin`    | `Map` (1x1 tiles)  | The Map Editor's screen: W x H bytes in chars, top-left first, each a char number |
+
+CharPad exports either a screen map (one char a cell) or a tile map; PyChar writes both. The screen file's name
+carries its size.
 
 Checked against CharPad's own exports of the same projects: the chars, attributes and tiles are byte for byte the
 same.
@@ -82,8 +86,9 @@ A `.pychar` file is a ZIP archive, like PySprite's `.pysprite`:
 | Entry          | Holds                                                                                        |
 |----------------|----------------------------------------------------------------------------------------------|
 | `mimetype`     | `application/x-pychar` (first, uncompressed)                                                 |
-| `project.json` | palette, background / multicolor 1 / 2, the coloring method and project color, the tile size, each char's color and attribute, the tiles (chars and color; only when there are any), the animations and playback settings |
+| `project.json` | palette, background / multicolor 1 / 2, the coloring method and project color, the tile size, each char's color and attribute, the tiles (chars and color; only when there are any), the animations and playback settings, the screen size |
 | `chars.bin`    | the chars as the C64 keeps them: 8 bytes each                                                |
+| `screen.bin`   | the Map Editor's screen: W x H bytes, row by row, each a char number (its size is in `project.json`) |
 
 Saving writes a temporary file first, so a failed save leaves the old file intact, and never overwrites a file
 that is not a PyChar project. Files from a newer PyChar (a higher format version) are refused.
@@ -140,10 +145,34 @@ either set: *Upper case / graphics* (the power-on set) or *Lower case*.
 The glyphs are read from VICE's C64 character ROM (`chargen-901225-01.bin` in VICE's `C64` data folder); PyChar does
 not include the ROM. `PYCHAR_CHARGEN=/path/to/chargen` uses another copy.
 
-## Animation Set
+## Map Editor
 
-The **Char Editor** / **Animation Set** buttons in the editor's toolbar switch the center of the window. The
-Animation Set has two tabs, **Char Animations** and **Tile Animations**, which follow the right panel's Char Set /
+The **Char Editor** / **Map Editor** / **Anim Set** buttons in the editor's toolbar switch the center of the window.
+The Map Editor has two tabs: **Screen Editor** and **Tile Map Editor** (the tile map comes in a later version).
+
+The Screen Editor paints with whole chars instead of pixels, on a screen of W x H chars (40 x 25 by default):
+
+- **Width** / **Height** at the top resize it. Enter, Tab or a click elsewhere applies the new size; Esc cancels.
+  Making it wider pads on the right with char 0 and making it narrower cuts the right side; the height does the same
+  at the bottom. Each side is 1-1024 chars, and W x H is at most 65536 cells (64 KB).
+- The brush is the current char. On the right panel's **Tile Set** tab it is the current tile: its chars go in with
+  the tile's top-left at the mouse.
+- Left button paints, right button erases (char 0).
+- **Pen** stamps the brush (**thick pen**: 2 x 2 brushes). A drag stamps it again every full brush width or height
+  from where it started, so tiles sit edge to edge. **Airbrush** scatters cells around the mouse.
+- **Line**, **rectangles**, **circles** and **fill** repeat the brush as a pattern from where they start. Fill floods
+  the touching cells that hold the same char.
+- The mouse wheel zooms around the mouse; middle drag, or the bars on the right and bottom, pan a screen bigger than
+  the view. **Grid** (G) shows a line at every char edge. **Clear** empties the screen.
+- PETSCII, the edit column (scroll, flip, rotate, mirror, tuck), the pens, Hi-res / Multicolor and the reference
+  image don't apply to whole chars, so they are hidden or grayed out there.
+
+The screen is saved with the project and undone with everything else. Deleting a char the screen shows asks first;
+those cells then show char 0.
+
+## Anim Set
+
+The Anim Set has two tabs, **Char Animations** and **Tile Animations**, which follow the right panel's Char Set /
 Tile Set tab. An animation is a named chain of frames:
 
 - **New**, **Rename**, **Delete** manage the animations of the tab.
