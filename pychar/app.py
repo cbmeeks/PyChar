@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pygame
 
-from . import constants, filedialog, palette, petscii
+from . import constants, filedialog, palette, petscii, project
 from .appicon import make_icon
 from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DIM, GRID_LINE,
                         MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
@@ -23,7 +23,8 @@ from .panels.editor_panel import EditorPanel
 from .reference import Reference
 from .widgets import Button, TextEdit
 
-LATER = {"open", "import", "save", "save_as", "export", "compress"}     # top bar buttons not working yet (grayed)
+LATER = {"import", "export", "compress"}     # top bar buttons not working yet (grayed)
+DEFAULT_FILE = "chars.pychar"
 
 
 def plural(n: int, word: str) -> str:
@@ -89,6 +90,8 @@ class App:
         self.file_request: dict | None = None   # a native file dialog running on a worker thread
         self.history = History(Path(os.environ["PYCHAR_HISTORY"])) if os.environ.get("PYCHAR_HISTORY") \
             else History()
+        if self.set.path is not None and self.set.path.is_file():
+            self.last_dir = self.set.path.parent        # a project opened from the command line
         self.running = True
         self.status = status or f"New char set: {len(self.set.chars)} chars, no tiles yet"
         self.alert = ""                     # the status, when it says something could not be done (shown red)
@@ -191,12 +194,18 @@ class App:
 
     @property
     def last_dir(self) -> Path:
-        """The folder of the last project opened or saved (until Open / Save exist: the working folder)."""
+        """The folder of the last project opened or saved (remembered in history.json)."""
         return self.history.folder("project_dir", Path(os.getcwd()))
 
+    @last_dir.setter
+    def last_dir(self, folder: Path) -> None:
+        self.history.remember("project_dir", folder)
+
     @staticmethod
-    def resolve(text: str, ext: bool = False) -> Path:
+    def resolve(text: str, ext: bool = True) -> Path:
+        """A typed path: ~ expanded, relative to the working folder; ext: with the .pychar extension."""
         p = Path(os.path.expanduser(text))
+        p = project.with_ext(p) if ext else p
         return p if p.is_absolute() else Path(os.getcwd()) / p
 
     def set_view(self, view: str) -> None:
@@ -667,6 +676,21 @@ class App:
         self.mark()
         self.status = f"{what}: char color {COLOR_NAMES[c]} ({c})"
 
+    def set_attr(self, v: int, targets: list[int]) -> None:
+        """Chars `targets` get attribute v (0-15, CharPad's material).  One undo step."""
+        v &= 15
+        chars = [self.set.chars[i] for i in targets]
+        if all(c.attr == v for c in chars):
+            self.status = f"Attribute {v:X}: no change"
+            return
+        for c in chars:
+            c.attr = v
+        self.mark()
+        if len(targets) == 1:
+            self.status = f"Char {targets[0]}: attribute {v:X}  (L1 ${self.set.l1_byte(targets[0]):02X})"
+        else:
+            self.status = f"{plural(len(targets), 'char')}: attribute {v:X}"
+
     def set_mode(self, multicolor: bool) -> None:
         """Hi-res / Multicolor buttons (M key): bit 3 of the char color (the color itself stays).  One undo step."""
         if self.editor.no_tiles:
@@ -791,8 +815,8 @@ class App:
 
     @property
     def last_image_dir(self) -> Path:
-        """The folder of the last reference image."""
-        return self.history.folder("image_dir", Path(os.getcwd()))
+        """The folder of the last reference image (its own: not the project folder)."""
+        return self.history.folder("image_dir", self.last_dir)
 
     @last_image_dir.setter
     def last_image_dir(self, folder: Path) -> None:
@@ -849,6 +873,50 @@ class App:
         else:
             req["on_done"](req["result"])
 
+    def save(self, path: Path | None = None) -> str | None:
+        """Save to path, else to the project's own file (Save As when it has none).  Returns an error, or None."""
+        path = path or self.set.path
+        if path is None:
+            self.save_as()
+            return None
+        err = self.set.save(path)                   # always a .pychar (see project.save_project)
+        if err:
+            self.warn(err)
+            return err
+        self.dirty = False
+        self.last_dir = self.set.path.parent
+        self.status = f"Saved {self.set.path}"
+        return None
+
+    def save_as(self) -> None:
+        start = self.set.path or self.last_dir / DEFAULT_FILE
+        self.ask_file(lambda: filedialog.ask_save("Save char set as", start), self.saved_as,
+                      lambda: self.prompt("Save char set as", str(start),
+                                          lambda t: self.save(self.resolve(t)) if t else "Enter a file name"))
+
+    def saved_as(self, path: Path) -> None:
+        self.save(project.with_ext(path))
+
+    def open(self) -> None:
+        start = self.set.path.parent if self.set.path else self.last_dir
+        self.ask_file(lambda: filedialog.ask_open("Open char set", start), self.load_path,
+                      lambda: self.prompt("Open char set", str(start) + os.sep, self.load))
+
+    def load(self, text: str) -> str | None:
+        """The text box's Open (when there is no file dialog)."""
+        if not text:
+            return "Enter a file name"
+        return self.load_path(self.resolve(text))
+
+    def load_path(self, path: Path) -> str | None:
+        cs, err = CharSet.load(path)
+        if err:
+            self.warn(err)
+            return err
+        self.last_dir = Path(path).parent
+        self.replace_set(cs, f"Opened {cs.path}  ({plural(len(cs.chars), 'char')}, {plural(len(cs.tiles), 'tile')})")
+        return None
+
     def update_caption(self) -> None:
         name = self.set.path.name if self.set.path else "untitled"
         pygame.display.set_caption(f"PyChar - {name}{' *' if self.dirty else ''}")
@@ -858,7 +926,7 @@ class App:
 
     def replace_set(self, cs: CharSet, status: str) -> None:
         self.set = cs
-        self.cur, self.tile = 0, 0
+        self.cur, self.tile, self.tile_slot = 0, 0, 0
         self.selected, self.anchor = {0}, 0
         self.undo_stack.clear()
         self.redo_stack.clear()
@@ -869,7 +937,8 @@ class App:
         for p in self.panels + [self.anim_panel]:
             p.set_changed()
         self.apply_set_palette()
-        self.status = status
+        if not self.status.startswith("Palette '"):     # keep "the saved palette is not here" visible
+            self.status = status
 
     def unsaved_then(self, what: str, then) -> None:
         if self.dirty:
@@ -880,6 +949,12 @@ class App:
     def do(self, action: str) -> None:
         if action == "new":
             self.unsaved_then("Start a new char set", self.new)
+        elif action == "open":
+            self.unsaved_then("Open another char set", self.open)
+        elif action == "save":
+            self.save()
+        elif action == "save_as":
+            self.save_as()
         elif action in LATER:
             self.status = "Not available yet: coming in a later version"
         elif action == "undo":
@@ -1174,8 +1249,12 @@ class App:
         ctrl, shift = e.mod & pygame.KMOD_CTRL, e.mod & pygame.KMOD_SHIFT
         k = e.key
         if ctrl:
-            if k in (pygame.K_s, pygame.K_o, pygame.K_i):
-                self.status = "Not available yet: coming in a later version"
+            if k == pygame.K_s:
+                self.save_as() if shift else self.save()
+            elif k == pygame.K_o:
+                self.do("open")
+            elif k == pygame.K_i:
+                self.do("import")
             elif k == pygame.K_n:
                 self.do("new")
             elif k == pygame.K_z:

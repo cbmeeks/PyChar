@@ -30,6 +30,10 @@ time.
 
 In the Tile Set view a click makes the char under it current (the colors and mode buttons act on it); Ctrl+click
 does only that, without drawing.
+
+Under the grid: the Attributes row, 16 squares 0-F (CharPad's materials, model.py).  The current char's attribute is
+highlighted (other values held by the selected chars are outlined); clicking a square sets it for the selected chars
+(in the Tile Set view: the current char of the tile).  Its L1 byte (MMMM:CCCC) is shown on the right.
 """
 from __future__ import annotations
 
@@ -39,7 +43,7 @@ import random
 import pygame
 
 from .. import constants, petscii, transform
-from ..constants import ACCENT, BTN_HOT, CHAR_H, CHAR_W, DIM, GRID_LINE, PANEL, TEXT, UI_BG, WARN
+from ..constants import ACCENT, BTN, BTN_HOT, CHAR_H, CHAR_W, DIM, GRID_LINE, PANEL, TEXT, UI_BG, WARN
 from ..icons import icon
 from ..model import PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2, Char, CharSet, CharView, COLORING_NAMES
 from ..widgets import Button, dim
@@ -56,6 +60,9 @@ class EditorPanel(Panel):
                                 # column(s) are as wide, to its right)
     GROUP_SEP = 17              # the edit column's space between groups (a divider line in the middle)
     ICON_BTN = 44
+    ATTR_SQ, ATTR_GAP = 26, 4   # the Attributes squares under the grid (smaller when the panel is narrow)
+    ATTR_MIN = 18               # below this, the 16 squares wrap onto two rows of 8
+    ATTR_CAPTION = 20           # the caption line above them: "Attributes", the L1 byte
     ANGLE_W = 54                # the Rotate row's angle buttons (text: "315°")
     OPTION_H = 26               # the Rotate options' rows
     ROT_TIPS = {"rot_custom": "Rotate by any angle: type it in (negative turns counter-clockwise)",
@@ -149,6 +156,8 @@ class EditorPanel(Panel):
         self.group_starts = (2, 4, 8)           # mode | zoom | the rest | the workspace buttons (centered in the
                                                 # room left on their row)
         self.separators: list[tuple[int, int]] = []
+        self.attr_rects: list[pygame.Rect] = []     # the Attributes squares 0-F (empty while they are hidden)
+        self.attr_cols, self.attr_sq, self.attr_h = 16, self.ATTR_SQ, 0     # their layout (fit() sets it)
 
     @property
     def no_tiles(self) -> bool:
@@ -438,7 +447,8 @@ class EditorPanel(Panel):
         r = self.rect
         self.layout_strip()
         avail_w = r.w - self.strip_w - 2 * self.MARGIN
-        avail_h = r.h - self.tool_h - 2 * self.MARGIN
+        self.layout_attrs(r.w - self.strip_w)
+        avail_h = r.h - self.tool_h - self.attr_h - 2 * self.MARGIN
         self.max_zoom = max(1, min(avail_w // lay.px_w, avail_h // lay.px_h))
         if self.at_max or self.zoom > self.max_zoom:
             self.zoom = self.max_zoom
@@ -447,7 +457,8 @@ class EditorPanel(Panel):
         w, h = lay.px_w * self.zoom, lay.px_h * self.zoom
         top = r.y + self.tool_h
         left = r.x + self.strip_w
-        self.canvas = pygame.Rect(left + (r.right - left - w) // 2, top + (r.bottom - top - h) // 2, w, h)
+        bottom = r.bottom - self.attr_h
+        self.canvas = pygame.Rect(left + (r.right - left - w) // 2, top + (bottom - top - h) // 2, w, h)
 
     ZOOM_RATE = 0.2                 # one zoom step: about 20% of the zoom (at least 1x), so the whole range
                                     # (2x to ~100x for one char) is a few wheel notches, not a hundred
@@ -659,6 +670,7 @@ class EditorPanel(Panel):
             app.text(f"{self.zoom}x", (zr.x + 4, zr.bottom + 1), DIM, app.small)
         cr = self.color_button.rect
         app.text(COLORING_NAMES[app.set.coloring], (cr.x + 4, cr.bottom + 1), DIM, app.small)
+        self.attr_rects = []                        # shown again below, with the grid
         if anim:
             self.hint = ""
             return                                  # the animation editor draws below the toolbar
@@ -736,6 +748,7 @@ class EditorPanel(Panel):
             for gx, gy in self.shape:
                 pygame.draw.rect(scr, ACCENT, self.cell_rect(lay, gx, gy), 1)
         pygame.draw.rect(scr, ACCENT, cv.inflate(4, 4), 2)
+        attr_hover = self.draw_attrs(mouse)
 
         cell = self.cell_at(mouse)
         if tip is None and self.fold_rect.collidepoint(mouse):
@@ -783,6 +796,55 @@ class EditorPanel(Panel):
                              + ("    click fills the area (right click: background)" if app.tool == "fill" else ""))
         else:
             self.hint = f"zoom {z}x (largest {self.max_zoom}x)"
+        if attr_hover is not None and tip is None:
+            targets = self.attr_targets()
+            who = f"char {targets[0]}" if len(targets) == 1 else f"the {len(targets)} selected chars"
+            self.hint = (f"Attribute {attr_hover:X}: click sets it for {who}  (CharPad's material: the high nybble of "
+                         f"the L1 byte, MMMM:CCCC)")
+
+    # ---- attributes ----
+
+    def attr_targets(self) -> list[int]:
+        """The chars an Attributes click sets: the tile's current char in the Tile Set view, else the selected."""
+        app = self.app
+        return [app.cur] if app.view == "tiles" else sorted(app.selected)
+
+    def layout_attrs(self, work_w: int) -> None:
+        """The Attributes squares' size: one row of 16 when they fit at ATTR_MIN or more, else two rows of 8; and
+        the height they take under the grid (attr_h)."""
+        room, gap = work_w - 2 * self.MARGIN, self.ATTR_GAP
+        cols = 16 if room // 16 - gap >= self.ATTR_MIN else 8
+        self.attr_cols = cols
+        self.attr_sq = max(12, min(self.ATTR_SQ, room // cols - gap))
+        self.attr_h = self.ATTR_CAPTION + (16 // cols) * (self.attr_sq + gap) + 10
+
+    def draw_attrs(self, mouse) -> int | None:
+        """The Attributes squares under the grid (0-F, one row of 16 or two of 8), under a caption with the L1 byte.
+        Returns the square under the mouse, or None."""
+        app, scr, w = self.app, self.app.screen, self.work
+        sq, cols, gap = self.attr_sq, self.attr_cols, self.ATTR_GAP
+        row = cols * (sq + gap) - gap
+        x = w.x + (w.w - row) // 2
+        y = self.rect.bottom - self.attr_h + self.ATTR_CAPTION
+        self.attr_rects = [pygame.Rect(x + (k % cols) * (sq + gap), y + (k // cols) * (sq + gap), sq, sq)
+                           for k in range(16)]
+        cap_y = y - self.ATTR_CAPTION + 1
+        app.text("Attributes", (x, cap_y), DIM, app.small)
+        cur = app.set.chars[app.cur].attr
+        held = {app.set.chars[i].attr for i in self.attr_targets()}
+        hover = None
+        for k, rect in enumerate(self.attr_rects):
+            over = rect.collidepoint(mouse)
+            hover = k if over else hover
+            pygame.draw.rect(scr, ACCENT if k == cur else BTN_HOT if over else BTN, rect, border_radius=4)
+            if k != cur and k in held:
+                pygame.draw.rect(scr, ACCENT, rect, 2, border_radius=4)
+            digit = f"{k:X}"
+            dw, dh = app.font.size(digit)
+            app.text(digit, (rect.centerx - dw // 2, rect.centery - dh // 2), TEXT)
+        l1 = f"char {app.cur}  L1 ${app.set.l1_byte(app.cur):02X}"
+        app.text(l1, (x + row - app.small.size(l1)[0], cap_y), DIM, app.small)
+        return hover
 
     def center_workspace_buttons(self, right_edge: int) -> None:
         """Char Editor / Animation Set: centered between the separator after Clear and right_edge, when they share
@@ -890,6 +952,11 @@ class EditorPanel(Panel):
                     self.transform(b.action)
                 return
         if self.no_tiles:
+            return
+        k = next((k for k, rect in enumerate(self.attr_rects) if rect.collidepoint(pos)), None)
+        if k is not None:
+            if button == 1:
+                self.app.set_attr(k, self.attr_targets())
             return
         ref = self.app.ref
         if ref.shown and self.work.collidepoint(pos) and (button == 2 or (button == 1 and ref.moving)):
