@@ -119,13 +119,13 @@ class ColorPanel(Panel):
                 info = "not in the hi-res bitmap"
             elif mc_bitmap:
                 info = (f"{COLOR_NAMES[ci]} ({ci})"
-                        + ("  $D021, every cell" if pen == PEN_BG else "  in each cell drawn on")
+                        + ("  this bitmap's $D021" if pen == PEN_BG else "  in each cell drawn on")
                         + ("  (color brush on)" if app.hires_color_mode and pen != PEN_BG else ""))
             elif pen == PEN_CHAR and hires:
                 info = f"{COLOR_NAMES[ci]} ({ci}),  pixels on" + ("  (color brush on)" if app.hires_color_mode
                                                                    else "")
             elif pen == PEN_BG and hires:
-                info = f"{COLOR_NAMES[ci]}  {PEN_REG[pen]},  pixels off"
+                info = f"{COLOR_NAMES[ci]}  this bitmap's {PEN_REG[pen]},  pixels off"
             elif pen == PEN_CHAR:
                 info = f"{COLOR_NAMES[ci & 7]} ({ci & 7}),  {'multicolor' if ci >= 8 else 'hi-res'} char"
             else:

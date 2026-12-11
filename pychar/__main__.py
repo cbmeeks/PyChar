@@ -25,6 +25,8 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/map_panel       center, right of the drawing tools: the Map Editor (Screen Editor, Tile Map Editor)
   panels/hires           the Map Editor's bitmap tabs: Hi-Res Bitmap (320 x 200, a color for each 8 x 8 cell) and
                          Multicolor Bitmap (160 x 200, three colors for each 4 x 8 cell)
+  panels/mc_import       the Multicolor Bitmap's Import Image window (bitmap_import.py: the picture's conversion)
+  prg.py                 Export PRG: a C64 program that shows the multicolor bitmap
   panels/anim_panel      center, in place of the grid: the Anim Set (char and tile animations; gif.py: export)
   panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
@@ -87,15 +89,20 @@ Map Editor: four tabs, Screen Editor, Tile Map Editor (each with its own size), 
        shown; on the tile map every char of each tile); hidden when the chars are under 12 pixels on screen.
        Hi-Res Bitmap (third tab): a fixed 320 x 200 C64 hi-res bitmap, its own data (not the chars).  Every
        drawing tool works on its pixels; pen 2 (Cell color, any of the 16) turns pixels on in its color (their
-       8 x 8 cell takes it: one color a cell), pen 1 / the right button turns them off (the background is the
-       project's); no multicolor pens.  The color brush (the paint
+       8 x 8 cell takes it: one color a cell), pen 1 / the right button turns them off (in the bitmap's own
+       background: each bitmap tab has its own, not the project's); no multicolor pens.  The color brush (the paint
        brush under the film strip) makes every tool recolor the 8 x 8 cells it touches instead (right click: pick
        up a cell's color).  Grid marks the cells; Clear turns everything off and white (asks first).
        Multicolor Bitmap (fourth tab): a fixed 160 x 200 multicolor bitmap (fat pixels; 4 x 8 cells), its own
-       data.  Pen 1 draws bit pair 00 (the background, shared), 2 draws 11 (color RAM), 3 draws 01 (screen RAM
+       data.  Pen 1 draws bit pair 00 (its own background, shared by its cells), 2 draws 11 (color RAM), 3 draws 01 (screen RAM
        high nybble), 4 draws 10 (low nybble); each takes any of the 16 colors and gives the cell drawn on that
        color for its bit pair.  The color brush recolors the current pen's color in the cells touched (right
-       click picks it up).  Clear asks first.
+       click picks it up).  Clear asks first.  Import Image (the button left of the zoom) converts a picture
+       (PNG; JPG, GIF, BMP too) into it: a window picks the fitting (fit keeping proportions / stretch to fill /
+       fill and crop) and dithering (none / Floyd-Steinberg), then the file; the background and each cell's
+       three colors are chosen to fit the picture best (one undo step).  Export PRG (left of it) writes a C64
+       program that shows the bitmap (LOAD, RUN; a key goes back to BASIC): data at $0900 / $0D00 copied to
+       $0400 / $D800, the bitmap at $2000.
 Anim Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
        Rename, Delete an animation; Add Frame adds the chars selected in the right panel (or the current tile)
        after the selected frame and moves on to the next; Remove Frame.  Play / Pause / Stop (Space plays or

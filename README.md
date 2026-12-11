@@ -228,14 +228,18 @@ hide when the chars are under 12 pixels on screen (zoom in), and the status bar 
 ### Hi-Res Bitmap
 
 A C64 hi-res bitmap: 320 x 200 pixels in 40 x 25 cells of 8 x 8. Each cell has its own color, any of the 16, for its
-pixels that are on; every cell shares the project background for the pixels that are off. The size is fixed. The
+pixels that are on; every cell shares the bitmap's background for the pixels that are off. The size is fixed. The
 bitmap is its own data, separate from the chars: drawing on it never changes the Char Set.
+
+Each bitmap tab has its **own background**, not the project's: a game shows a bitmap as a picture of its own (a title
+screen, say) and sets `$D021` for it, so changing it never changes the chars, screen or tile map, and theirs never
+changes it. Projects saved before the bitmaps had their own start with the project background.
 
 - All of the Char Editor's drawing tools work on the whole picture: pen, thick pen, airbrush, line, rectangles,
   circles and fill (which floods the touching pixels of the same color).
 - **Pen 2, Cell color**, turns pixels on in its color, any of the 16. A cell has one color for all its pixels, so
   drawing in a cell gives the whole cell the pen's color. **Pen 1, Background**, turns pixels off (so does the right
-  button) and leaves the cell's color as it is; its color is the project background. The multicolor pens (3, 4) are
+  button) and leaves the cell's color as it is; its color is the bitmap's background. The multicolor pens (3, 4) are
   grayed out here.
 - The **color brush**, the paint brush under the film strip (which is grayed out here), is a mode for every tool:
   while it is on, the tools recolor each 8 x 8 cell they touch with the cell color, and no pixel changes. The right
@@ -268,7 +272,42 @@ color from the cell. Clear turns every pixel to the background and gives every c
 Export writes three files, each copied straight to its own C64 address: `<Name> - PyCharMCScreen.bin` (the 8000
 bitmap bytes), `<Name> - PyCharMCScreenColors.bin` (the 1000 screen RAM bytes: bit pair 01's color in the high
 nybble, 10's in the low) and `<Name> - PyCharMCScreenColorRAM.bin` (the 1000 color RAM bytes: bit pair 11's color).
-Hi-res bitmap mode never reads color RAM, which is why its export has two files and this one three.
+Hi-res bitmap mode never reads color RAM, which is why its export has two files and this one three. The background
+is not exported: set `$D021` to it (it is shown on pen 1, and saved with the project).
+
+#### Export PRG
+
+The **Export PRG** button (a picture with an arrow going out, left of Import Image) writes a C64 program,
+`<Name> - PyCharMCScreen.prg` by default, that shows the multicolor bitmap: `LOAD "NAME",8` and `RUN`. It sets
+the border and background to the bitmap's background and shows the picture until a key is pressed, then goes back to
+the normal text screen and BASIC. The file loads at `$0801` with everything at its own address:
+
+| Address | What                                                              |
+|---------|-------------------------------------------------------------------|
+| `$0801` | `10 SYS2061`                                                      |
+| `$080D` | the viewer (machine code)                                         |
+| `$0900` | the screen RAM bytes (1000), copied to `$0400`                    |
+| `$0D00` | the color RAM bytes (1000), copied to `$D800`                     |
+| `$2000` | the bitmap (8000 bytes, to `$3F3F`), where the VIC-II reads it    |
+
+#### Import Image
+
+The **Import Image** button (a picture with an arrow, left of the zoom) converts a picture, a PNG or anything else
+pygame reads (JPG, GIF, BMP, ...), into the multicolor bitmap. It opens a small window first:
+
+- **Fitting:** *Fit, keep proportions* scales the picture to fit the 320 x 200 screen undistorted and centers it
+  (the rest is background); *Stretch to fill* fills the screen whatever the picture's shape; *Fill and crop* covers
+  the screen undistorted and cuts off what overflows. Pictures made smaller are smoothed; pictures made bigger keep
+  their pixels sharp.
+- **Dithering:** *None* gives each pixel the nearest color its cell can show (best for pixel art and logos);
+  *Dithered* mixes the colors in patterns to fake the shades in between (Floyd-Steinberg; best for photos).
+- **Choose Image...** asks for the file. The choices are remembered.
+
+The conversion matches every pixel to the nearest of the 16 C64 colors (in the palette shown), tries the picture's
+most common colors as the background and keeps the one that loses the least, then gives every cell the three other
+colors it needs most. Transparent pixels and empty borders become the background, black when that costs nothing.
+The status line says how many cells needed more than four colors. The picture replaces the bitmap (after asking,
+unless it is empty) and sets its background, as one undo step; the picture file is only read.
 
 ## Anim Set
 

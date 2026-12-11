@@ -1,7 +1,9 @@
 """The Map Editor's bitmap tabs: Hi-Res Bitmap and Multicolor Bitmap (model.py has both layouts).
 
   Hi-Res Bitmap       320 x 200 pixels in 40 x 25 cells of 8 x 8.  Each cell has one color of its own (any of the
-                      16) for its pixels that are on; every cell shares the project background for those off.
+                      16) for its pixels that are on; every cell shares the bitmap's background for those off.
+                      Each bitmap has its own background, not the project's (a game shows it as a picture of its
+                      own, setting $D021 for it); the Background pen sets it.
   Multicolor Bitmap   160 x 200 fat pixels (two hi-res pixels wide) in 40 x 25 cells of 4 x 8.  A pixel's bit pair
                       picks its color: 00 the shared background, 01 / 10 the cell's screen RAM high / low nybble,
                       11 its color RAM value; so each cell has three colors of its own.
@@ -55,6 +57,11 @@ class BitmapBoard(Board):
     @property
     def links(self) -> bytearray:
         return bytearray()
+
+    @property
+    def bg(self) -> int:
+        """This bitmap's own background."""
+        return self.app.set.mc_bg if self.which == "mc" else self.app.set.bitmap_bg
 
     @property
     def color_mode(self) -> bool:
@@ -113,10 +120,10 @@ class BitmapBoard(Board):
         """The 1:1 picture (hi-res pixels): rebuilt when the background or the palette changed, else only the
         changed cells drawn again."""
         app, cs = self.app, self.app.set
-        key = (cs.bg, app.pal_gen)
+        key = (self.bg, app.pal_gen)
         data = self.data()
         pal = [bytes(constants.C64[c]) for c in range(16)]
-        bg = pal[cs.bg & 15]
+        bg = pal[self.bg & 15]
         if self._surf is None or key != self._key:
             rows = [bytearray() for _ in range(BITMAP_H)]
             for k in range(BITMAP_CELLS):
@@ -197,7 +204,7 @@ class HiResBoard(BitmapBoard):
         app = self.app
         if self.color_mode:
             return i
-        return app.hires_color if i else app.set.bg
+        return app.hires_color if i else self.bg
 
     def pick(self, x: int, y: int) -> str:
         cs = self.app.set
@@ -275,7 +282,7 @@ class MCBoard(BitmapBoard):
         return self.app.set.mc_shown(x, y)
 
     def ghost_color(self, i: int) -> int:
-        return self.app.set.bg if i == PEN_BG else self.app.mc_colors[i]
+        return self.bg if i == PEN_BG else self.app.mc_colors[i]
 
     def pick(self, x: int, y: int) -> str:
         app, cs = self.app, self.app.set
