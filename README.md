@@ -248,6 +248,7 @@ changes it. Projects saved before the bitmaps had their own start with the proje
 
 Export writes it as `<Name> - PyCharHiResScreen.bin` (the 8000 bitmap bytes) and
 `<Name> - PyCharHiResScreenColors.bin` (the 1000 cell colors, as screen RAM: color << 4 | background).
+It also has **Import Image** and **Export PRG** (below).
 
 ### Multicolor Bitmap
 
@@ -275,10 +276,15 @@ nybble, 10's in the low) and `<Name> - PyCharMCScreenColorRAM.bin` (the 1000 col
 Hi-res bitmap mode never reads color RAM, which is why its export has two files and this one three. The background
 is not exported: set `$D021` to it (it is shown on pen 1, and saved with the project).
 
+### Import Image and Export PRG (both bitmap tabs)
+
+The Hi-Res Bitmap and Multicolor Bitmap tabs each have two buttons left of the zoom: **Export PRG** (a picture with
+an arrow going out) and **Import Image** (a picture with an arrow coming in). Each works on the open tab's bitmap.
+
 #### Export PRG
 
-The **Export PRG** button (a picture with an arrow going out, left of Import Image) writes a C64 program,
-`<Name> - PyCharMCScreen.prg` by default, that shows the multicolor bitmap: `LOAD "NAME",8` and `RUN`. It sets
+**Export PRG** writes a C64 program, `<Name> - PyCharHiResScreen.prg` or `<Name> - PyCharMCScreen.prg` by
+default, that shows the bitmap: `LOAD "NAME",8` and `RUN`. It sets
 the border and background to the bitmap's background and shows the picture until a key is pressed, then goes back to
 the normal text screen and BASIC. The file loads at `$0801` with everything at its own address:
 
@@ -286,14 +292,14 @@ the normal text screen and BASIC. The file loads at `$0801` with everything at i
 |---------|-------------------------------------------------------------------|
 | `$0801` | `10 SYS2061`                                                      |
 | `$080D` | the viewer (machine code)                                         |
-| `$0900` | the screen RAM bytes (1000), copied to `$0400`                    |
-| `$0D00` | the color RAM bytes (1000), copied to `$D800`                     |
+| `$0900` | the screen RAM bytes (1000), copied to `$0400`. Hi-res: each cell's color << 4 \| the background |
+| `$0D00` | multicolor only: the color RAM bytes (1000), copied to `$D800` (hi-res bitmap mode doesn't use it) |
 | `$2000` | the bitmap (8000 bytes, to `$3F3F`), where the VIC-II reads it    |
 
 #### Import Image
 
-The **Import Image** button (a picture with an arrow, left of the zoom) converts a picture, a PNG or anything else
-pygame reads (JPG, GIF, BMP, ...), into the multicolor bitmap. It opens a small window first:
+**Import Image** converts a picture, a PNG or anything else pygame reads (JPG, GIF, BMP, ...), into the bitmap.
+It opens a small window first:
 
 - **Fitting:** *Fit, keep proportions* scales the picture to fit the 320 x 200 screen undistorted and centers it
   (the rest is background); *Stretch to fill* fills the screen whatever the picture's shape; *Fill and crop* covers
@@ -304,9 +310,10 @@ pygame reads (JPG, GIF, BMP, ...), into the multicolor bitmap. It opens a small 
 - **Choose Image...** asks for the file. The choices are remembered.
 
 The conversion matches every pixel to the nearest of the 16 C64 colors (in the palette shown), tries the picture's
-most common colors as the background and keeps the one that loses the least, then gives every cell the three other
-colors it needs most. Transparent pixels and empty borders become the background, black when that costs nothing.
-The status line says how many cells needed more than four colors. The picture replaces the bitmap (after asking,
+most common colors as the background and keeps the one that loses the least, then gives every cell the other
+colors it needs most: three in the multicolor bitmap (4 x 8 cells of fat pixels), one in the hi-res bitmap (8 x 8
+cells of full-width pixels: sharper, but only two colors a cell). Transparent pixels and empty borders become the
+background, black when that costs nothing. The status line says how many cells needed more colors than they have. The picture replaces the bitmap (after asking,
 unless it is empty) and sets its background, as one undo step; the picture file is only read.
 
 ## Anim Set

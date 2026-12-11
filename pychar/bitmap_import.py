@@ -1,9 +1,12 @@
-"""Converting a picture (PNG, or anything pygame reads) to a C64 multicolor bitmap (model.py's layout).
+"""Converting a picture (PNG, or anything pygame reads) to a C64 bitmap (model.py's layouts).
 
-The bitmap is 160 x 200 fat pixels, shown 320 x 200 (a fat pixel is twice as wide as it is tall), in 40 x 25 cells
-of 4 x 8.  Each cell shows at most four colors: the background, shared by every cell, and three of its own.
+  multicolor  160 x 200 fat pixels, shown 320 x 200 (a fat pixel is twice as wide as it is tall), in 40 x 25 cells
+              of 4 x 8.  Each cell shows at most four colors: the background, shared by every cell, and three of its
+              own (bit pairs 01, 10, 11).
+  hi-res      320 x 200 pixels in 40 x 25 cells of 8 x 8.  Each cell shows two colors: the background and one of its
+              own (the 1 bits).
 
-  fitted()    the picture on the 160 x 200 grid, one of three ways:
+  fitted()    the picture on the 160 x 200 (hi-res: 320 x 200) grid, one of three ways:
                 fit       scaled to fit the 320 x 200 screen without distortion, centered; the rest is left empty
                 stretch   scaled to fill the screen, whatever its shape
                 crop      scaled to cover the screen without distortion; the overflow is cut off (centered)
@@ -12,7 +15,7 @@ of 4 x 8.  Each cell shows at most four colors: the background, shared by every 
   convert()   the colors: every pixel's nearest C64 color (weighted "redmean" RGB distance, in the palette shown);
               the background is whichever of the picture's four most common colors leaves the least error (empty
               space counting as black, so a border or a transparent area is black unless that costs more); each
-              cell keeps its three most common other colors (bit pairs 01, 10, 11).  Then each pixel takes the
+              cell keeps its three (hi-res: one) most common other colors.  Then each pixel takes the
               nearest of its cell's four colors, or with dithering (Floyd-Steinberg) the nearest for its color plus
               the error carried from the pixels before it, which passes the rest on.
 
@@ -29,7 +32,7 @@ from pathlib import Path
 import pygame
 
 COLS, ROWS = 40, 25
-W, H = 160, 200                 # fat pixels
+MC_W, H = 160, 200              # fat pixels
 SHOWN_W = 320                   # on screen (hi-res pixels)
 FITS = ("fit", "stretch", "crop")
 FIT_NAMES = {"fit": "Fit, keep proportions", "stretch": "Stretch to fill", "crop": "Fill and crop"}
@@ -46,14 +49,15 @@ def load(path: Path) -> tuple[pygame.Surface | None, str]:
         return None, f"Cannot read {path.name} as an image: {e}"
 
 
-def fitted(src: pygame.Surface, mode: str) -> list[list[Rgb | None]]:
-    """The picture on the 160 x 200 fat-pixel grid (rows of RGB; None: empty)."""
+def fitted(src: pygame.Surface, mode: str, hires: bool = False) -> list[list[Rgb | None]]:
+    """The picture on the 160 x 200 fat-pixel grid, or hi-res the 320 x 200 one (rows of RGB; None: empty)."""
     sw, sh = src.get_size()
+    W = SHOWN_W if hires else MC_W
     if mode == "stretch":
         dw, dh = W, H
     else:
         k = (min if mode == "fit" else max)(SHOWN_W / sw, H / sh)
-        dw, dh = max(1, round(sw * k / 2)), max(1, round(sh * k))
+        dw, dh = max(1, round(sw * k * W / SHOWN_W)), max(1, round(sh * k))
     canon = pygame.Surface((sw, sh), pygame.SRCALPHA, 32)   # any depth / palette / color key -> 32-bit RGBA
     canon.fill((0, 0, 0, 0))
     canon.blit(src, (0, 0))
@@ -86,6 +90,7 @@ def _dist(a: Rgb, b: Rgb) -> float:
 def _dither_all(rows: list[list[Rgb | None]], palette: list[Rgb]) -> list[list[int | None]]:
     """Floyd-Steinberg over the whole picture with all 16 colors: each pixel's color (None: empty)."""
     out: list[list[int | None]] = []
+    W = len(rows[0])
     carry = [[0.0, 0.0, 0.0] for _ in range(W + 2)]
     for row in rows:
         nxt = [[0.0, 0.0, 0.0] for _ in range(W + 2)]
@@ -113,6 +118,23 @@ def _dither_all(rows: list[list[Rgb | None]], palette: list[Rgb]) -> list[list[i
 def convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
             ) -> tuple[bytes, bytes, bytes, int, dict]:
     """(bitmap 8000 bytes, screen RAM 1000, color RAM 1000, background, stats) for a 160 x 200 picture."""
+    bitmap, picks, bg, stats = _convert(rows, palette, dither, 3)
+    return (bitmap, bytes((p[0] << 4) | p[1] for p in picks), bytes(p[2] for p in picks), bg, stats)
+
+
+def convert_hires(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
+                  ) -> tuple[bytes, bytes, int, dict]:
+    """(bitmap 8000 bytes, cell colors 1000 (each 0-15), background, stats) for a 320 x 200 picture."""
+    bitmap, picks, bg, stats = _convert(rows, palette, dither, 1)
+    return bitmap, bytes(p[0] for p in picks), bg, stats
+
+
+def _convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool, nown: int
+             ) -> tuple[bytes, list[tuple[int, ...]], int, dict]:
+    """The bitmap, each cell's own colors (nown of them: 3 multicolor, 1 hi-res), the background and stats."""
+    W = len(rows[0])
+    cw_shift = 2 if nown == 3 else 3                # cells 4 (multicolor) or 8 (hi-res) pixels wide
+    bits = 2 if nown == 3 else 1
     errs: dict[Rgb, list[float]] = {}
 
     def err(c: Rgb) -> list[float]:
@@ -133,7 +155,7 @@ def convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
     cells: list[list[tuple[int, int]]] = [[] for _ in range(COLS * ROWS)]
     for y in range(H):
         for x in range(W):
-            cells[(y >> 3) * COLS + (x >> 2)].append((x, y))
+            cells[(y >> 3) * COLS + (x >> cw_shift)].append((x, y))
     counts = [Counter(near[y][x] for x, y in cell if near[y][x] is not None) for cell in cells]
     total = Counter()
     for c in counts:
@@ -141,11 +163,11 @@ def convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
     empty = sum(1 for row in near for v in row if v is None)
 
     def plan(bg: int) -> tuple[list[tuple[int, int, int]], float]:
-        """Each cell's three colors with background bg, and the error the nearest of the four leaves."""
+        """Each cell's own colors with background bg, and the error the nearest of them leaves."""
         picks, cost = [], empty * _dist((0, 0, 0), palette[bg])     # empty space: the background, best black
         for cell, cnt in zip(cells, counts):
-            own = [c for c, _ in cnt.most_common() if c != bg][:3]
-            own += [bg] * (3 - len(own))
+            own = [c for c, _ in cnt.most_common() if c != bg][:nown]
+            own += [bg] * (nown - len(own))
             four = (bg, *own)
             for x, y in cell:
                 c = rows[y][x]
@@ -171,7 +193,7 @@ def convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
     nxt = [[0.0, 0.0, 0.0] for _ in range(W + 2)] if dither else None
     for y in range(H):
         for x in range(W):
-            k = (y >> 3) * COLS + (x >> 2)
+            k = (y >> 3) * COLS + (x >> cw_shift)
             four = (bg, *picks[k])
             c = rows[y][x]
             if c is None:
@@ -180,7 +202,7 @@ def convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
                 ex = carry[x + 1]
                 want = (min(255.0, max(0.0, c[0] + ex[0])), min(255.0, max(0.0, c[1] + ex[1])),
                         min(255.0, max(0.0, c[2] + ex[2])))
-                v = min(range(4), key=lambda i: _dist(want, palette[four[i]]))
+                v = min(range(len(four)), key=lambda i: _dist(want, palette[four[i]]))
                 got = palette[four[v]]
                 d = (want[0] - got[0], want[1] - got[1], want[2] - got[2])
                 for (cx, row), f in (((x + 2, carry), 7 / 16), ((x, nxt), 3 / 16), ((x + 1, nxt), 5 / 16),
@@ -191,15 +213,14 @@ def convert(rows: list[list[Rgb | None]], palette: list[Rgb], dither: bool
                     t[2] += d[2] * f
             else:
                 e = err(c)
-                v = min(range(4), key=lambda i: e[four[i]])
+                v = min(range(len(four)), key=lambda i: e[four[i]])
             if v:
-                bitmap[k * 8 + (y & 7)] |= v << (6 - 2 * (x & 3))
+                per = 8 // bits                             # pixels a byte
+                bitmap[k * 8 + (y & 7)] |= v << (bits * (per - 1 - (x % per)))
         if dither:
             carry, nxt = nxt, [[0.0, 0.0, 0.0] for _ in range(W + 2)]
-    screen = bytes((p[0] << 4) | p[1] for p in picks)
-    colorram = bytes(p[2] for p in picks)
-    over = sum(1 for cnt in counts if len([c for c in cnt if c != bg]) > 3)
-    return bytes(bitmap), screen, colorram, bg, {"cells_over": over, "empty": empty}
+    over = sum(1 for cnt in counts if len([c for c in cnt if c != bg]) > nown)
+    return bytes(bitmap), picks, bg, {"cells_over": over, "empty": empty}
 
 
 # ---- self test ------------------------------------------------------------------------------------
@@ -271,6 +292,28 @@ def _selftest() -> int:
     bgpic.fill(pal[1], (0, 0, 40, 40))
     assert convert(fitted(bgpic, "fit"), pal, False)[3] == 6
     assert load(Path("/nonexistent.png"))[0] is None
+    # hi-res: each 8 x 8 cell the background (0) and a color of its own, in a pattern
+    hp = pygame.Surface((320, 200))
+    hp.fill(pal[0])
+    for k in range(1000):
+        cx, cy = k % 40, k // 40
+        for y in range(8):
+            for x in range(8):
+                if (x * 3 + y) % 5 < 2:
+                    hp.set_at((cx * 8 + x, cy * 8 + y), pal[1 + k % 15])
+    rows = fitted(hp, "fit", hires=True)
+    assert len(rows) == 200 and len(rows[0]) == 320
+    bitmap, colors, bg, stats = convert_hires(rows, pal, False)
+    assert bg == 0 and stats["cells_over"] == 0 and all(colors[k] == 1 + k % 15 for k in range(1000))
+    for k in (0, 41, 999):
+        cx, cy = k % 40, k // 40
+        for y in range(8):
+            for x in range(8):
+                bit = bitmap[k * 8 + y] >> (7 - x) & 1
+                assert bit == ((x * 3 + y) % 5 < 2), (k, x, y)
+    rows = fitted(sq, "fit", hires=True)            # 200 x 200 centered in 320
+    assert rows[0][59] is None and rows[0][60] == pal[2] and rows[0][259] == pal[2] and rows[0][260] is None
+    assert len(convert_hires(fitted(grad, "fit", hires=True), pal, True)[0]) == 8000
     print("bitmap_import selftest ok")
     return 0
 
