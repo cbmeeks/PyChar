@@ -62,8 +62,9 @@ class App:
         self.view = "chars"                 # the right panel's tab: "chars" (Char Set) or "tiles" (Tile Set)
         self.workspace = "char"             # the center: "char" (Char Editor), "map" (Map Editor) or "anim" (Anim Set)
         self.map_tab = "screen"             # the Map Editor's tab: "screen" (Screen Editor), "tilemap" (Tile Map) or
-                                            # "hires" (Hi-Res Bitmap)
+                                            # "hires" (Hi-Res Bitmap) or "mc" (Multicolor Bitmap)
         self.hires_color = 1                # the Hi-Res Bitmap's cell color pen (0-15)
+        self.mc_colors = {PEN_MC1: 5, PEN_MC2: 2, PEN_CHAR: 1}     # the Multicolor Bitmap's pens' colors
         self.hires_color_mode = False       # the color brush: the tools recolor cells instead of drawing pixels
         self.map_anim: dict[str, int | None] = {"screen": None, "tilemap": None}    # the animation painted with
         self.tile = 0                       # the current tile (when there are any)
@@ -209,6 +210,35 @@ class App:
     def on_hires(self) -> bool:
         """The Map Editor's Hi-Res Bitmap tab is shown."""
         return self.workspace == "map" and self.map_tab == "hires"
+
+    @property
+    def on_mc(self) -> bool:
+        """The Map Editor's Multicolor Bitmap tab is shown."""
+        return self.workspace == "map" and self.map_tab == "mc"
+
+    @property
+    def on_bitmap(self) -> bool:
+        """One of the Map Editor's bitmap tabs is shown."""
+        return self.workspace == "map" and self.map_tab in ("hires", "mc")
+
+    def clear_mc_bitmap(self) -> None:
+        """Every multicolor bitmap pixel back to the background and every cell to the default colors, after asking.
+        One undo step."""
+        from .model import MC_COLORS
+        cs = self.set
+        screen, colorram = MC_COLORS[0] << 4 | MC_COLORS[1], MC_COLORS[2]
+        if not any(cs.mc_bitmap) and set(cs.mc_screen) == {screen} and set(cs.mc_colorram) == {colorram}:
+            self.status = "The multicolor bitmap is already empty"
+            return
+
+        def clear() -> None:
+            cs.mc_bitmap[:] = bytes(len(cs.mc_bitmap))
+            cs.mc_screen[:] = bytes([screen]) * len(cs.mc_screen)
+            cs.mc_colorram[:] = bytes([colorram]) * len(cs.mc_colorram)
+            self.mark()
+            self.status = "Multicolor bitmap cleared: every pixel the background, every cell's colors the default  (Ctrl+Z undoes)"
+        self.choose("Clear the multicolor bitmap?  Every pixel becomes the background and every cell gets the default "
+                    "colors.", [("Clear", clear), ("Cancel", None)])
 
     def hires_pen(self) -> None:
         """The Hi-Res Bitmap has no multicolor pens: Multicolor 1 / 2 give way to the cell color."""
@@ -724,6 +754,12 @@ class App:
                            f"use pen 1 or 2")
             return
         self.pen = pen
+        if self.on_mc:
+            from .panels.hires import MC_PEN_NAMES
+            self.status = (f"Pen: {MC_PEN_NAMES[pen]}"
+                           + ("  (the color brush is on: the tools recolor its color in the cells)"
+                              if self.hires_color_mode and pen != PEN_BG else ""))
+            return
         if self.on_hires:
             self.status = (f"Pen: {'Background (pixels off)' if pen == PEN_BG else 'Cell color (pixels on)'}"
                            + ("  (the color brush is on: the tools recolor cells)" if self.hires_color_mode else ""))
@@ -740,6 +776,8 @@ class App:
         cs = self.set
         if pen == PEN_CHAR and self.on_hires:
             return self.hires_color
+        if pen != PEN_BG and self.on_mc:
+            return self.mc_colors[pen]
         if pen == PEN_CHAR:
             return cs.char_color(self.cur, self.ctx_tile)
         return {PEN_BG: cs.bg, PEN_MC1: cs.mc1, PEN_MC2: cs.mc2}[pen]
@@ -747,10 +785,17 @@ class App:
     def pen_shown_color(self, pen: int) -> int:
         """The color a pen draws in the current char (0-15; the char color is always 0-7)."""
         c = self.pen_slot_color(pen)
-        return shown_color(c) if pen == PEN_CHAR and not self.on_hires else c
+        return shown_color(c) if pen == PEN_CHAR and not self.on_bitmap else c
 
     def set_pen_color(self, pen: int, c: int) -> None:
         cs = self.set
+        if pen != PEN_BG and self.on_mc:
+            from .panels.hires import MC_PEN_NAMES
+            self.mc_colors[pen] = c & 15
+            self.status = (f"{MC_PEN_NAMES[pen]}: {COLOR_NAMES[c & 15]} ({c & 15})"
+                           + ("  (the color brush paints it on the cells)" if self.hires_color_mode
+                              else "  (pixels drawn with this pen take it, and so does their whole cell)"))
+            return
         if pen == PEN_CHAR and self.on_hires:
             self.hires_color = c & 15
             self.status = (f"Cell color: {COLOR_NAMES[c & 15]} ({c & 15})"
@@ -1560,7 +1605,7 @@ class App:
             return
         on_map = self.workspace == "map"
         pens = (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_KP1, pygame.K_KP2, pygame.K_KP3, pygame.K_KP4)
-        if on_map and (k in (pygame.K_SPACE, pygame.K_m) or (k in pens and not self.on_hires)):
+        if on_map and (k in (pygame.K_SPACE, pygame.K_m) or (k in pens and not self.on_bitmap)):
             return                                  # no reference image or modes on the map; pens on the bitmap only
         if on_map and k in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS, pygame.K_MINUS, pygame.K_KP_MINUS):
             self.map_panel.do("zoom_out" if k in (pygame.K_MINUS, pygame.K_KP_MINUS) else "zoom_in")

@@ -49,6 +49,12 @@ C64 keeps a bitmap: cell k = (y // 8) * 40 + x // 8 takes bytes k * 8 ... k * 8 
 leftmost pixel.  Each cell has its own color (0-15) for its 1 bits; the 0 bits show the set's background.  It is
 its own data, separate from the chars, and is undone with everything else.
 
+The multicolor bitmap (the Multicolor Bitmap tab): 160 x 200 fat pixels (each two hi-res pixels wide) in the same 40 x
+25 cells, now 4 x 8 pixels each; the same 8000-byte layout, a bit pair a pixel (bits 7-6 the leftmost).  A pixel's
+bit pair picks its color: 00 the set's background, 01 the cell's screen RAM high nybble, 10 its low nybble, 11 its
+color RAM value; so each cell has three colors of its own (mc_screen: 1000 bytes, mc_colorram: 1000 bytes).  The bit
+pairs are the pen values PEN_BG, PEN_MC1, PEN_MC2, PEN_CHAR, as in a multicolor char.
+
 Self test:  python3 -m pychar.model --selftest
 """
 from __future__ import annotations
@@ -68,6 +74,8 @@ BITMAP_COLS, BITMAP_ROWS = BITMAP_W // 8, BITMAP_H // 8
 BITMAP_CELLS = BITMAP_COLS * BITMAP_ROWS            # 1000
 BITMAP_BYTES = BITMAP_CELLS * 8                     # 8000
 BITMAP_COLOR = 1                                    # a new cell's color (white)
+MC_BITMAP_W = BITMAP_W // 2                         # the multicolor bitmap's fat pixels across (160)
+MC_COLORS = (5, 2, 1)                               # a new cell's colors: screen high, screen low, color RAM
 
 # Pens: what a pixel value means.  In a multicolor char the value is the bit pair; hi-res uses BG and CHAR only.
 PEN_BG, PEN_MC1, PEN_MC2, PEN_CHAR = 0, 1, 2, 3
@@ -299,6 +307,9 @@ class CharSet:
         self._linked: dict[str, tuple[bytes, list[int]]] = {}      # grid -> (its links, the linked cells)
         self.bitmap = bytearray(BITMAP_BYTES)                       # the hi-res bitmap (see the module notes)
         self.bitmap_colors = bytearray([BITMAP_COLOR] * BITMAP_CELLS)   # each cell's color, 0-15
+        self.mc_bitmap = bytearray(BITMAP_BYTES)                    # the multicolor bitmap (see the module notes)
+        self.mc_screen = bytearray([MC_COLORS[0] << 4 | MC_COLORS[1]] * BITMAP_CELLS)  # bits 01: high, 10: low
+        self.mc_colorram = bytearray([MC_COLORS[2]] * BITMAP_CELLS)                    # bits 11
         self.palette = ""               # label of the palette the set was drawn with ("" = the default palette)
         self.path: Path | None = None
 
@@ -461,6 +472,53 @@ class CharSet:
         bg = self.bg & 15
         return bytes((c & 15) << 4 | bg for c in self.bitmap_colors)
 
+    # ---- the multicolor bitmap ----
+
+    @staticmethod
+    def mc_cell(x: int, y: int) -> int:
+        """The cell (0-999) fat pixel (x, y) is in."""
+        return (y >> 3) * BITMAP_COLS + (x >> 2)
+
+    def mc_pixel(self, x: int, y: int) -> int:
+        """Fat pixel (x, y)'s bit pair, 0-3."""
+        return self.mc_bitmap[self.mc_cell(x, y) * 8 + (y & 7)] >> (6 - 2 * (x & 3)) & 3
+
+    def set_mc_pixel(self, x: int, y: int, v: int) -> bool:
+        """Set fat pixel (x, y)'s bit pair (off the bitmap: nothing).  True when it changed."""
+        if not (0 <= x < MC_BITMAP_W and 0 <= y < BITMAP_H):
+            return False
+        k = self.mc_cell(x, y) * 8 + (y & 7)
+        shift = 6 - 2 * (x & 3)
+        old = self.mc_bitmap[k]
+        new = (old & ~(3 << shift)) | (v & 3) << shift
+        self.mc_bitmap[k] = new
+        return new != old
+
+    def mc_color(self, cell: int, v: int) -> int:
+        """The color bit pair v shows in a cell: the background (0), screen RAM high (1) / low (2), color RAM (3)."""
+        if v == 0:
+            return self.bg
+        if v == 3:
+            return self.mc_colorram[cell] & 15
+        return self.mc_screen[cell] >> 4 if v == 1 else self.mc_screen[cell] & 15
+
+    def set_mc_color(self, cell: int, v: int, c: int) -> bool:
+        """Bit pair v's color in a cell (v 1-3; 0, the shared background, is not a cell's).  True when it changed."""
+        if not 0 <= cell < BITMAP_CELLS or v not in (1, 2, 3) or self.mc_color(cell, v) == c & 15:
+            return False
+        c &= 15
+        if v == 3:
+            self.mc_colorram[cell] = c
+        elif v == 1:
+            self.mc_screen[cell] = c << 4 | self.mc_screen[cell] & 15
+        else:
+            self.mc_screen[cell] = self.mc_screen[cell] & 0xF0 | c
+        return True
+
+    def mc_shown(self, x: int, y: int) -> int:
+        """The C64 color fat pixel (x, y) shows."""
+        return self.mc_color(self.mc_cell(x, y), self.mc_pixel(x, y))
+
     # ---- animated cells ----
 
     def grid(self, which: str) -> tuple[bytearray, bytearray]:
@@ -533,13 +591,15 @@ class CharSet:
                              [a.as_tuple() for a in self.anims], (self.screen_w, self.screen_h, bytes(self.screen)),
                              (self.map_w, self.map_h, bytes(self.tilemap)),
                              (bytes(self.screen_anim), bytes(self.map_anim)),
-                             (bytes(self.bitmap), bytes(self.bitmap_colors))))
+                             (bytes(self.bitmap), bytes(self.bitmap_colors)),
+                             (bytes(self.mc_bitmap), bytes(self.mc_screen), bytes(self.mc_colorram))))
 
     def restore(self, blob: bytes) -> None:
         chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring, anims, \
-            (self.screen_w, self.screen_h, screen), (self.map_w, self.map_h, tilemap), (sa, ma), (bm, bc) = \
-            pickle.loads(blob)
+            (self.screen_w, self.screen_h, screen), (self.map_w, self.map_h, tilemap), (sa, ma), (bm, bc), \
+            (mb, ms, mr) = pickle.loads(blob)
         self.bitmap, self.bitmap_colors = bytearray(bm), bytearray(bc)
+        self.mc_bitmap, self.mc_screen, self.mc_colorram = bytearray(mb), bytearray(ms), bytearray(mr)
         self.screen = bytearray(screen)
         self.tilemap = bytearray(tilemap)
         self.screen_anim, self.map_anim = bytearray(sa), bytearray(ma)
@@ -571,7 +631,8 @@ class CharSet:
     @classmethod
     def from_dict(cls, d: dict, data: bytes = b"", screen: bytes = b"", tilemap: bytes = b"",
                   screen_anims: bytes = b"", tilemap_anims: bytes = b"", bitmap: bytes = b"",
-                  bitmap_colors: bytes = b"") -> CharSet:
+                  bitmap_colors: bytes = b"", mc_bitmap: bytes = b"", mc_screen: bytes = b"",
+                  mc_colorram: bytes = b"") -> CharSet:
         """The inverse of to_dict, with the chars' bytes (8 each), the screen's and the tile map's cells (W x H)
         and their animation links (W x H; a link to a missing animation, or one of the wrong kind, is dropped).  Tolerant: missing or bad values get the defaults,
         short data is padded, data holding more chars than the list keeps them (with the default color); at most
@@ -623,6 +684,12 @@ class CharSet:
             cs.bitmap = bytearray(bitmap)
         if len(bitmap_colors) == BITMAP_CELLS:
             cs.bitmap_colors = bytearray(c & 15 for c in bitmap_colors)
+        if len(mc_bitmap) == BITMAP_BYTES:                      # the multicolor bitmap: the same, part by part
+            cs.mc_bitmap = bytearray(mc_bitmap)
+        if len(mc_screen) == BITMAP_CELLS:
+            cs.mc_screen = bytearray(mc_screen)
+        if len(mc_colorram) == BITMAP_CELLS:
+            cs.mc_colorram = bytearray(c & 15 for c in mc_colorram)
         return cs
 
     def save(self, path: Path) -> str | None:
@@ -846,6 +913,27 @@ def _selftest() -> int:
     assert back.bitmap == cs.bitmap and back.bitmap_colors == cs.bitmap_colors
     bad = CharSet.from_dict({}, bitmap=b"\1" * 10, bitmap_colors=b"\xff" * 1000)
     assert not any(bad.bitmap) and set(bad.bitmap_colors) == {15}
+    # the multicolor bitmap
+    cs = CharSet()
+    assert cs.set_mc_pixel(0, 0, 1) and cs.mc_bitmap[0] == 0x40 and not cs.set_mc_pixel(0, 0, 1)
+    assert cs.set_mc_pixel(3, 0, 3) and cs.mc_bitmap[0] == 0x43 and cs.mc_pixel(3, 0) == 3
+    assert cs.set_mc_pixel(0, 0, 2) and cs.mc_bitmap[0] == 0x83
+    assert cs.set_mc_pixel(4, 0, 1) and cs.mc_bitmap[8] == 0x40                 # the next cell
+    assert cs.set_mc_pixel(159, 199, 3) and cs.mc_bitmap[7999] == 0x03 and cs.mc_cell(159, 199) == 999
+    assert not cs.set_mc_pixel(160, 0, 1)
+    cs.bg = 6
+    assert cs.set_mc_color(0, 1, 9) and cs.set_mc_color(0, 2, 10) and cs.set_mc_color(0, 3, 11)
+    assert cs.mc_screen[0] == 0x9A and cs.mc_colorram[0] == 11 and not cs.set_mc_color(0, 0, 3)
+    assert [cs.mc_shown(x, 0) for x in range(4)] == [10, 6, 6, 11] and cs.mc_shown(1, 1) == 6
+    blob = cs.snapshot()
+    cs.set_mc_pixel(0, 0, 0)
+    cs.set_mc_color(0, 3, 1)
+    cs.restore(blob)
+    assert cs.mc_pixel(0, 0) == 2 and cs.mc_colorram[0] == 11
+    back = CharSet.from_dict(cs.to_dict(), cs.char_bytes(), mc_bitmap=bytes(cs.mc_bitmap),
+                             mc_screen=bytes(cs.mc_screen), mc_colorram=bytes(cs.mc_colorram))
+    assert (back.mc_bitmap, back.mc_screen, back.mc_colorram) == (cs.mc_bitmap, cs.mc_screen, cs.mc_colorram)
+    assert CharSet.from_dict({}, mc_colorram=b"\xfe" * 1000).mc_colorram[0] == 14
     print("model selftest ok")
     return 0
 

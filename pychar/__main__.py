@@ -23,7 +23,8 @@ Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one
   panels/editor_panel    center: the Char Editor (the magnified char or tile), its toolbar and tool columns
   panels/color_menu      the toolbar's Coloring menu: Per Project / Per Tile / Per Char
   panels/map_panel       center, right of the drawing tools: the Map Editor (Screen Editor, Tile Map Editor)
-  panels/hires           the Map Editor's Hi-Res Bitmap tab (320 x 200, a color for each 8 x 8 cell)
+  panels/hires           the Map Editor's bitmap tabs: Hi-Res Bitmap (320 x 200, a color for each 8 x 8 cell) and
+                         Multicolor Bitmap (160 x 200, three colors for each 4 x 8 cell)
   panels/anim_panel      center, in place of the grid: the Anim Set (char and tile animations; gif.py: export)
   panels/char_set_panel  right: tabs.  Char Set: every char, zoomable (7x default: four across); click one to edit it.
                          Tile Set (panels/tile_view): the tiles, each a W x H grid of chars (up to 8 x 8)
@@ -63,7 +64,7 @@ Tile Set tab: Add (from W x H selected chars, else blank unused chars), Insert, 
        that, no drawing).
 Toolbar: Hi-res / Multicolor, Zoom, Coloring menu, Grid, Image menu (reference image to trace; Space Move Image,
        middle drag / Ctrl+wheel move and zoom it), Clear;  Char Editor / Map Editor / Anim Set switch the center
-Map Editor: three tabs, Screen Editor, Tile Map Editor (each with its own size) and Hi-Res Bitmap, each with its own zoom and scroll.  The Screen Editor
+Map Editor: four tabs, Screen Editor, Tile Map Editor (each with its own size), Hi-Res Bitmap and Multicolor Bitmap, each with its own zoom and scroll.  The Screen Editor
        paints whole chars on a
        W x H screen (40 x 25 by default; Width / Height at the top resize it: the right / bottom are cut or padded
        with char 0, Enter / Tab / a click elsewhere applies, Esc reverts; 1-1024 a side, at most 65536 cells).  The
@@ -90,6 +91,11 @@ Map Editor: three tabs, Screen Editor, Tile Map Editor (each with its own size) 
        project's); no multicolor pens.  The color brush (the paint
        brush under the film strip) makes every tool recolor the 8 x 8 cells it touches instead (right click: pick
        up a cell's color).  Grid marks the cells; Clear turns everything off and white (asks first).
+       Multicolor Bitmap (fourth tab): a fixed 160 x 200 multicolor bitmap (fat pixels; 4 x 8 cells), its own
+       data.  Pen 1 draws bit pair 00 (the background, shared), 2 draws 11 (color RAM), 3 draws 01 (screen RAM
+       high nybble), 4 draws 10 (low nybble); each takes any of the 16 colors and gives the cell drawn on that
+       color for its bit pair.  The color brush recolors the current pen's color in the cells touched (right
+       click picks it up).  Clear asks first.
 Anim Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
        Rename, Delete an animation; Add Frame adds the chars selected in the right panel (or the current tile)
        after the selected frame and moves on to the next; Remove Frame.  Play / Pause / Stop (Space plays or
@@ -121,7 +127,9 @@ Export (top bar): raw .bin files in CharPad's export layouts, so a game loading 
        coloring only: 1 byte a tile, its color), "- PyCharMap(WxH).bin" (the Map Editor's tile map: W x H bytes,
        a tile number each, top-left first), "- PyCharScreen(WxH).bin" (the Map Editor's screen: W x H bytes, a char number each, top-left first),
        "- PyCharHiResScreen.bin" (the hi-res bitmap: 8000 bytes, as the C64 keeps it) and
-       "- PyCharHiResScreenColors.bin" (its 1000 cell colors as screen RAM: color << 4 | background).
+       "- PyCharHiResScreenColors.bin" (its 1000 cell colors as screen RAM: color << 4 | background),
+       "- PyCharMCScreen.bin" (the multicolor bitmap: 8000 bytes), "- PyCharMCScreenColors.bin" (its screen RAM:
+       1000 bytes, bit pair 01's color << 4 | 10's) and "- PyCharMCScreenColorRAM.bin" (1000 bytes, 11's color).
        <Name> comes from the file picked in the dialog; asks before replacing; the folder is remembered.
 Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.
