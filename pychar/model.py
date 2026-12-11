@@ -16,6 +16,11 @@ Where the char color comes from is the set's coloring (CharPad's Matrix Coloring
   char      each char has its own color ("Per Char")
 All three colors are kept, so switching the method loses nothing.
 
+Attributes (CharPad's "materials"): each char has an attribute 0-15 (collision, ladder, water, ... whatever the game
+reads it as).  It is exported as CharPad's L1 byte, MMMM:CCCC: the attribute in the high nybble, the char's color RAM
+value (bit 3: multicolor) in the low nybble.  As in CharPad the color nybble only means something under Per Char
+coloring; otherwise it is 0.  (CharPad's L2 byte, for its bitmap modes, is not implemented.)
+
 Tiles (CharPad style): each tile is a W x H grid (1-8 each, the same size for the whole set) of char indices, row by
 row.  Many tiles can use the same char.  A new set has no tiles.
 
@@ -36,7 +41,7 @@ import pygame
 
 from . import constants
 from .constants import (CHAR_BYTES, CHAR_H, CHAR_W, DEFAULT_BG, DEFAULT_CHARS, DEFAULT_COLOR, DEFAULT_MC1,
-                        DEFAULT_MC2)
+                        DEFAULT_MC2, MAX_CHARS, MAX_TILES)
 
 # Pens: what a pixel value means.  In a multicolor char the value is the bit pair; hi-res uses BG and CHAR only.
 PEN_BG, PEN_MC1, PEN_MC2, PEN_CHAR = 0, 1, 2, 3
@@ -64,13 +69,14 @@ def shown_color(color: int) -> int:
 
 
 class Char:
-    def __init__(self, data: bytes | None = None, color: int = DEFAULT_COLOR):
+    def __init__(self, data: bytes | None = None, color: int = DEFAULT_COLOR, attr: int = 0):
         self.data = bytearray(data if data is not None else CHAR_BYTES)
         self.color = color & 15         # used when the coloring is Per Char
+        self.attr = attr & 15           # the attribute (CharPad's material): the L1 byte's high nybble
 
     def as_tuple(self) -> tuple:
         """Everything about the char: Char(*c.as_tuple()) is a copy."""
-        return bytes(self.data), self.color
+        return bytes(self.data), self.color, self.attr
 
     def clear(self) -> None:
         self.data[:] = bytes(CHAR_BYTES)
@@ -194,6 +200,22 @@ class Animation:
         return self.name, self.kind, tuple(self.frames)
 
 
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _color(v, default: int) -> int:
+    """A saved color (0-15); anything else is the default."""
+    return v & 15 if _int(v) else default
+
+
+def _tile_size(v) -> tuple[int, int]:
+    """A saved tile size: [w, h], each 1-8; anything else is the default."""
+    if isinstance(v, list) and len(v) == 2 and all(_int(n) and 1 <= n <= MAX_TILE for n in v):
+        return v[0], v[1]
+    return DEFAULT_TILE
+
+
 class CharSet:
     def __init__(self, count: int = DEFAULT_CHARS):
         self.chars = [Char() for _ in range(count)]
@@ -222,6 +244,12 @@ class CharSet:
                 return self.tiles[tile].color
             return self.color
         return self.chars[i].color
+
+    def l1_byte(self, i: int) -> int:
+        """Char i's attribute byte, as CharPad's L1: MMMM:CCCC (attribute, then its color RAM value under Per Char
+        coloring, else 0)."""
+        c = self.chars[i]
+        return (c.attr << 4) | (c.color if self.coloring == "char" else 0)
 
     def multicolor(self, i: int, tile: int | None = None) -> bool:
         return is_multicolor(self.char_color(i, tile))
@@ -329,6 +357,69 @@ class CharSet:
         """The chars as the C64 keeps them: 8 bytes each."""
         return b"".join(bytes(c.data) for c in self.chars)
 
+    # ---- project data (the .pychar file: project.py) ----
+
+    def to_dict(self) -> dict:
+        """Everything about the set but the char bytes (chars.bin), as plain data.  Tiles only when there are any."""
+        d = {"palette": self.palette, "bg": self.bg, "mc1": self.mc1, "mc2": self.mc2, "color": self.color,
+             "coloring": self.coloring, "tile": [self.tile_w, self.tile_h],
+             "chars": [{"color": c.color, "attr": c.attr} for c in self.chars]}
+        if self.tiles:
+            d["tiles"] = [{"chars": list(t.chars), "color": t.color} for t in self.tiles]
+        d["animations"] = [a.to_json() for a in self.anims]
+        d["playback"] = {"clock": self.clock, "delay": self.delay, "pingpong": self.pingpong}
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict, data: bytes = b"") -> CharSet:
+        """The inverse of to_dict, with the chars' bytes (8 each).  Tolerant: missing or bad values get the defaults,
+        short data is padded, data holding more chars than the list keeps them (with the default color); at most
+        256 chars and 256 tiles.  Tile cells and animation frames pointing past the end are fixed (char 0 /
+        left out)."""
+        items = d.get("chars") if isinstance(d.get("chars"), list) else []
+        n = min(MAX_CHARS, max(len(items), len(data) // CHAR_BYTES)) or 1
+        cs = cls(0)
+        for i in range(n):
+            item = items[i] if i < len(items) and isinstance(items[i], dict) else {}
+            raw = (data[i * CHAR_BYTES:(i + 1) * CHAR_BYTES] + bytes(CHAR_BYTES))[:CHAR_BYTES]
+            cs.chars.append(Char(raw, _color(item.get("color"), DEFAULT_COLOR), _color(item.get("attr"), 0)))
+        cs.bg = _color(d.get("bg"), DEFAULT_BG)
+        cs.mc1 = _color(d.get("mc1"), DEFAULT_MC1)
+        cs.mc2 = _color(d.get("mc2"), DEFAULT_MC2)
+        cs.color = _color(d.get("color"), DEFAULT_COLOR)
+        cs.coloring = d.get("coloring") if d.get("coloring") in COLORINGS else DEFAULT_COLORING
+        cs.palette = d.get("palette") if isinstance(d.get("palette"), str) else ""
+        cs.tile_w, cs.tile_h = _tile_size(d.get("tile"))
+        size = cs.tile_size
+        tiles = d.get("tiles") if isinstance(d.get("tiles"), list) else []
+        for t in tiles[:MAX_TILES]:
+            if not isinstance(t, dict):
+                continue
+            chars = t.get("chars") if isinstance(t.get("chars"), list) else []
+            chars = [c if _int(c) and 0 <= c < n else 0 for c in chars[:size]]
+            cs.tiles.append(Tile(chars + [0] * (size - len(chars)), _color(t.get("color"), DEFAULT_COLOR)))
+        anims = d.get("animations") if isinstance(d.get("animations"), list) else []
+        cs.anims = [a for a in map(Animation.from_json, anims) if a is not None]
+        for a in cs.anims:
+            a.frames = [f for f in a.frames if f < (n if a.kind == "char" else len(cs.tiles))]
+        pb = d.get("playback") if isinstance(d.get("playback"), dict) else {}
+        cs.clock = pb.get("clock") if pb.get("clock") in CLOCKS else DEFAULT_CLOCK
+        delay = pb.get("delay")
+        cs.delay = delay if _int(delay) and 0 <= delay <= MAX_DELAY else DEFAULT_DELAY
+        cs.pingpong = pb.get("pingpong") is True
+        return cs
+
+    def save(self, path: Path) -> str | None:
+        """Write the set as a .pychar project.  Returns an error message, or None (and self.path is set)."""
+        from .project import save_project
+        return save_project(self, path)
+
+    @classmethod
+    def load(cls, path: Path) -> tuple[CharSet | None, str | None]:
+        """(set, None), or (None, error message)."""
+        from .project import load_project
+        return load_project(path)
+
 
 # ---- self test ------------------------------------------------------------------------------------
 
@@ -413,6 +504,40 @@ def _selftest() -> int:
     assert cs.anims[0].frames == [0, 1] and cs.anims[1].frames == [3, 5]
     assert abs(frame_seconds("ntsc", 0) - 1 / 60) < 1e-9 and abs(frame_seconds("pal", 50) - 1 / 25) < 1e-9
     assert abs(frame_seconds("ntsc", 500) - frame_seconds("ntsc", MAX_DELAY)) < 1e-9
+    # project data
+    cs = CharSet(10)
+    cs.chars[3].data[:] = bytes(range(8))
+    cs.chars[4].color = 13
+    cs.tiles = [Tile([3, 4, 9, 0, 1, 2], 10), Tile([1] * 6)]
+    cs.tile_w, cs.tile_h = 3, 2
+    cs.bg, cs.mc1, cs.mc2, cs.color, cs.coloring, cs.palette = 6, 2, 9, 4, "tile", "metroid"
+    cs.anims = [Animation("a", "char", [3, 9]), Animation("b", "tile", [1, 0])]
+    cs.clock, cs.delay, cs.pingpong = "pal", 50, True
+    back = CharSet.from_dict(cs.to_dict(), cs.char_bytes())
+    assert back.to_dict() == cs.to_dict() and back.char_bytes() == cs.char_bytes()
+    assert "tiles" not in CharSet().to_dict()
+    bad = CharSet.from_dict({"chars": [{"color": "x"}, 7], "bg": True, "coloring": "nope", "tile": [9, 1],
+                             "tiles": [{"chars": [1, 99, -1, "x"]}, 5], "playback": {"delay": 300},
+                             "animations": [{"type": "char", "frames": [0, 1, 5]}, {"type": "tile", "frames": [0, 1]}]},
+                            b"\xff" * 12)
+    assert len(bad.chars) == 2 and bad.chars[0].color == DEFAULT_COLOR and bytes(bad.chars[1].data) == b"\xff" * 4 + bytes(4)
+    assert bad.bg == DEFAULT_BG and bad.coloring == DEFAULT_COLORING and (bad.tile_w, bad.tile_h) == DEFAULT_TILE
+    assert len(bad.tiles) == 1 and bad.tiles[0].chars == [1, 0, 0, 0] and bad.delay == DEFAULT_DELAY
+    assert bad.anims[0].frames == [0, 1] and bad.anims[1].frames == [0]
+    # attributes: kept by copies, snapshots and project data; the L1 byte
+    a = Char(bytes(8), 13, 9)
+    assert Char(*a.as_tuple()).attr == 9 and Char(color=1, attr=0x1F).attr == 15
+    cs = CharSet(4)
+    cs.chars[2].attr, cs.chars[2].color = 9, 13
+    assert cs.l1_byte(2) == 0x9D and cs.l1_byte(0) == DEFAULT_COLOR
+    cs.coloring = "project"
+    assert cs.l1_byte(2) == 0x90
+    blob = cs.snapshot()
+    cs.chars[2].attr = 0
+    cs.restore(blob)
+    assert cs.chars[2].attr == 9 and CharSet.from_dict(cs.to_dict(), cs.char_bytes()).chars[2].attr == 9
+    assert CharSet.from_dict({"chars": [{"attr": "x"}, {"attr": True}, {}]}).chars[0].attr == 0
+    assert len(CharSet.from_dict({}).chars) == 1 and len(CharSet.from_dict({}, bytes(8 * 300)).chars) == MAX_CHARS
 
     print("model selftest ok")
     return 0

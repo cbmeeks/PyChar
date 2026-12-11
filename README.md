@@ -4,16 +4,48 @@ A Commodore 64 character set and tile editor written in Python with PyGame, in t
 PySprite's sibling and uses the same layout: the colors and pens on the left, the Char Editor in the middle (with
 the same two tool columns), and the Char Set / Tile Set on the right.
 
-**Phase 1:** the layout and editing. New, Undo, Redo and Exit work. Open, Import, Save, Save As, Export and
-Compress are grayed out until a later version.
+New, Open, Save, Save As, Undo, Redo and Exit work. Import, Export and Compress are grayed out until a later
+version.
 
 ## Running
 
-    ./pychar.sh
-    python3 -m pychar
+    ./pychar.sh [file.pychar]
+    python3 -m pychar [file.pychar]
+
+A file that doesn't exist yet starts a new char set that Save writes there.
 
 `python3 -m pychar --help` lists every key and mouse action. `python3 -m pychar.install_desktop` adds PyChar, with
 its icon, to the desktop's app grid / menu (Fedora's Activities; `--uninstall` removes it).
+
+## Attributes
+
+Each char has an attribute, 0-F: CharPad's "materials" (solid, ladder, water, ... whatever the game reads it as).
+The 16 squares under the Char Editor show the current char's attribute (other values held by the selected chars are
+outlined); clicking one sets it for every selected char, or in the Tile Set view for the tile's current char. On a
+narrow window they wrap onto two rows of 8.
+
+Attributes are saved in the project and will be exported as CharPad's **L1 byte**, `MMMM:CCCC`: the attribute in the
+high nybble, the char's color RAM value in the low nybble. As in CharPad, the color nybble only matters under Per
+Char coloring; otherwise it is 0. The readout above the squares shows the current char's L1 byte. CharPad's L2 byte
+(its bitmap modes) is not implemented.
+
+## Project files (.pychar)
+
+Open (Ctrl+O), Save (Ctrl+S) and Save As (Ctrl+Shift+S) use the desktop's file dialog (zenity, kdialog or
+tkinter; `PYCHAR_DIALOG=prompt` types the path in the editor instead). Each dialog starts in the folder used last,
+remembered between runs in `history.json` next to the app (never in a project; `PYCHAR_HISTORY=file` uses another
+one). The project, reference image and GIF export folders are remembered separately.
+
+A `.pychar` file is a ZIP archive, like PySprite's `.pysprite`:
+
+| Entry          | Holds                                                                                        |
+|----------------|----------------------------------------------------------------------------------------------|
+| `mimetype`     | `application/x-pychar` (first, uncompressed)                                                 |
+| `project.json` | palette, background / multicolor 1 / 2, the coloring method and project color, the tile size, each char's color and attribute, the tiles (chars and color; only when there are any), the animations and playback settings |
+| `chars.bin`    | the chars as the C64 keeps them: 8 bytes each                                                |
+
+Saving writes a temporary file first, so a failed save leaves the old file intact, and never overwrites a file
+that is not a PyChar project. Files from a newer PyChar (a higher format version) are refused.
 
 ## Chars and colors
 

@@ -1,0 +1,160 @@
+"""The PyChar project file (.pychar): one file holding the whole char set, its tiles and animations.
+
+It is a ZIP archive (like PySprite's .pysprite), so it can grow (maps, previews, ...) without a new container:
+  mimetype        first entry, stored uncompressed: "application/x-pychar"
+  project.json    {"format": "pychar", "version": 1, "palette": "<label>", "bg": n, "mc1": n, "mc2": n,
+                   "color": n, "coloring": "project" | "tile" | "char", "tile": [w, h],
+                   "chars": [{"color": n, "attr": n}, ...],         color RAM value 0-15 (bit 3: multicolor),
+                                                                    the attribute 0-15 (CharPad's material)
+                   "tiles": [{"chars": [index, ...], "color": n}, ...],   W * H chars each, row by row; only
+                                                                          written when there are tiles
+                   "animations": [{"name": "<name>", "type": "char" | "tile", "frames": [index, ...]}, ...],
+                   "playback": {"clock": "ntsc" | "pal", "delay": 0-99, "pingpong": bool}}
+  chars.bin       the chars as the C64 keeps them: 8 bytes each, char i at offset i * 8
+Readers ignore entries they don't know.  A file with a higher "version" than this code knows is refused.
+
+Saving never overwrites a file that is not a PyChar project (so a CharPad file can't be clobbered), and writes a
+temporary file next to the target first, so a failed save leaves the old project intact.
+
+Self test:  python3 -m pychar.project --selftest
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+from .model import Animation, CharSet, Tile
+
+EXT = ".pychar"
+MIMETYPE = "application/x-pychar"
+VERSION = 1
+
+
+def with_ext(path: Path) -> Path:
+    """The path with the .pychar extension (added, or replacing another one)."""
+    path = Path(path)
+    return path if path.suffix.lower() == EXT else path.with_suffix(EXT)
+
+
+def is_project(path: Path) -> bool:
+    """True when the file is a PyChar project (by content, not by name)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.read("mimetype").decode("ascii", "replace").strip() == MIMETYPE
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return False
+
+
+def save_project(cs: CharSet, path: Path) -> str | None:
+    """Write the set to path (.pychar).  Returns an error message, or None (and cs.path is set)."""
+    path = with_ext(path)
+    if path.exists() and not is_project(path):
+        return f"Not saved: {path.name} exists and is not a PyChar project (it is never overwritten)"
+    meta = dict(format="pychar", version=VERSION, **cs.to_dict())
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        os.close(fd)
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(zipfile.ZipInfo("mimetype"), MIMETYPE, compress_type=zipfile.ZIP_STORED)
+            z.writestr("project.json", json.dumps(meta, indent=2) + "\n")
+            z.writestr("chars.bin", cs.char_bytes())
+        os.replace(tmp, path)
+        tmp = None
+    except OSError as e:
+        return f"Cannot write {path}: {e.strerror or e}"
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    cs.path = path
+    return None
+
+
+def load_project(path: Path) -> tuple[CharSet | None, str | None]:
+    """(set, None), or (None, error message)."""
+    path = Path(path)
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+            if "mimetype" not in names or z.read("mimetype").decode("ascii", "replace").strip() != MIMETYPE:
+                return None, f"{path.name} is not a PyChar project"
+            meta = json.loads(z.read("project.json")) if "project.json" in names else {}
+            data = z.read("chars.bin") if "chars.bin" in names else b""
+    except OSError as e:
+        return None, f"Cannot read {path}: {e.strerror or e}"
+    except zipfile.BadZipFile:
+        return None, f"{path.name} is not a PyChar project (not a ZIP archive)"
+    except (ValueError, zipfile.LargeZipFile) as e:
+        return None, f"{path.name} is damaged: {e}"
+    if not isinstance(meta, dict):
+        return None, f"{path.name} is damaged: project.json is not an object"
+    version = meta.get("version", 1)
+    if isinstance(version, int) and version > VERSION:
+        return None, f"{path.name} is from a newer PyChar (format version {version}; this one reads {VERSION})"
+    cs = CharSet.from_dict(meta, data)
+    cs.path = path
+    return cs, None
+
+
+# ---- self test ------------------------------------------------------------------------------------
+
+def _selftest() -> int:
+    cs = CharSet(20)
+    cs.chars[0].data[0] = 0x80
+    cs.chars[4].color, cs.chars[4].data[7], cs.chars[4].attr = 13, 0xE4, 11
+    cs.tile_w, cs.tile_h = 3, 2
+    cs.tiles = [Tile([4, 0, 1, 2, 3, 4], 10), Tile([19] * 6, 3), Tile([0] * 6)]
+    cs.bg, cs.mc1, cs.mc2, cs.color, cs.coloring, cs.palette = 6, 2, 9, 12, "tile", "metroid"
+    cs.anims = [Animation("run", "char", [0, 4, 0]), Animation("tiles", "tile", [2, 1])]
+    cs.clock, cs.delay, cs.pingpong = "pal", 60, True
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        assert save_project(cs, td / "a") is None and cs.path == td / "a.pychar"
+        back, err = load_project(td / "a.pychar")
+        assert err is None and back.to_dict() == cs.to_dict() and back.path == td / "a.pychar", err
+        assert back.char_bytes() == cs.char_bytes() and back.tiles[0].chars == [4, 0, 1, 2, 3, 4]
+        assert back.chars[4].attr == 11 and back.chars[3].attr == 0
+        assert back.anims[1].kind == "tile" and back.clock == "pal" and back.coloring == "tile"
+        with zipfile.ZipFile(td / "a.pychar") as z:
+            assert z.namelist()[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+            assert len(z.read("chars.bin")) == 20 * 8
+            meta = json.loads(z.read("project.json"))
+            assert meta["format"] == "pychar" and meta["version"] == VERSION
+        empty = CharSet()
+        assert save_project(empty, td / "e.pychar") is None                # no tiles: none written
+        with zipfile.ZipFile(td / "e.pychar") as z:
+            assert "tiles" not in json.loads(z.read("project.json"))
+        assert load_project(td / "e.pychar")[0].tiles == []
+        assert save_project(cs, td / "a.pychar") is None                   # overwriting a project is fine
+        foreign = td / "b.pychar"                                           # not a project, even with the name
+        foreign.write_bytes(b"CTM\x05not a project")
+        assert save_project(cs, foreign) and foreign.read_bytes() == b"CTM\x05not a project"
+        ctm = td / "c.ctm"
+        ctm.write_bytes(b"CTM")
+        assert save_project(cs, ctm) is None and ctm.read_bytes() == b"CTM"  # saved as c.pychar instead
+        assert (td / "c.pychar").exists()
+        assert load_project(foreign)[1] and load_project(td / "missing.pychar")[1]
+        with zipfile.ZipFile(td / "d.pychar", "w") as z:
+            z.writestr("mimetype", MIMETYPE)
+            z.writestr("project.json", json.dumps({"version": VERSION + 1}))
+        assert "newer" in load_project(td / "d.pychar")[1]
+        with zipfile.ZipFile(td / "f.pychar", "w") as z:
+            z.writestr("mimetype", MIMETYPE)
+            z.writestr("project.json", "[1, 2]")
+        assert "damaged" in load_project(td / "f.pychar")[1]
+        assert not [p for p in td.iterdir() if p.name.endswith(".tmp")]    # no temporary files left
+    print("project selftest ok")
+    return 0
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(_selftest())
+    print(__doc__)

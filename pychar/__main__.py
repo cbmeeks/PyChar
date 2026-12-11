@@ -1,14 +1,17 @@
 """PyChar: a Commodore 64 character set and tile editor (PyGame), in the spirit of CharPad.
 
-Run:  ./pychar.sh      or      python3 -m pychar
+Run:  ./pychar.sh [file.pychar]      or      python3 -m pychar [file.pychar]
+      (a file that doesn't exist yet starts a new char set that saves there)
 Desktop launcher and icon:  python3 -m pychar.install_desktop   (--uninstall removes them)
 
-Phase 1: the layout and editing.  New, Undo, Redo and Exit work; Open, Import, Save, Save As, Export and Compress are
-shown grayed out until a later version.
+New, Open, Save, Save As, Undo, Redo and Exit work; Import, Export and Compress are shown grayed out until a later
+version.
 
 Layout (PySprite's architecture: one App, immediate-mode redraw every frame, one class per panel)
   app.py                 window, top bar, status bar, event dispatch, modals, undo, char and tile operations
   model.py               Char / Tile / CharSet (VIC-II char data), coloring methods, rendering
+  project.py             the .pychar project file (a ZIP: project.json + chars.bin, see its docstring)
+  history.py             folders and settings remembered between runs (history.json next to the app)
   appicon.py             the icon, drawn in code;  install_desktop.py: the desktop launcher
   petscii.py             PETSCII glyphs, read from VICE's C64 character ROM
   palette.py             VICE's internal NTSC palette (a port of VICE's color code), VICE .vpl files
@@ -62,12 +65,21 @@ Animation Set: Char Animations / Tile Animations (they follow the right panel's 
        pauses, Esc stops), NTSC 60 / PAL 50, Timer (0-99 slows the clock), Ping-Pong.  Export... writes the
        animation as a GIF (4x size), Export All... one GIF per animation into a folder.  Inserting or deleting
        chars / tiles keeps the animations showing the same pictures (deleting one that is shown asks first).
-       Ctrl+N new   Ctrl+Z undo   Ctrl+Y / Ctrl+Shift+Z redo   Ctrl+Q exit (asks first when there are unsaved
+       Ctrl+N new   Ctrl+O open   Ctrl+S save   Ctrl+Shift+S save as
+       (the desktop's file dialog: zenity, kdialog or tkinter; PYCHAR_DIALOG=prompt types the path instead;
+        each dialog starts in the folder last used, kept in history.json next to the app, never in a project;
+        PYCHAR_HISTORY=file uses another history file.  Saving never overwrites a file that isn't a .pychar)
+       Ctrl+Z undo   Ctrl+Y / Ctrl+Shift+Z redo   Ctrl+Q exit (asks first when there are unsaved
        changes)
+Attributes (under the grid): 16 squares 0-F, CharPad's "materials".  The current char's attribute is highlighted;
+       clicking a square sets it for the selected chars (Tile Set view: the tile's current char).  One undo step.
+       Saved in the project; exported later as CharPad's L1 byte MMMM:CCCC (attribute : color RAM, the color nybble
+       only under Per Char coloring, else 0).  The L2 byte (CharPad's bitmap modes) is not implemented.
 Color Swaps (left panel): swap two pens' pixels in the current multicolor char (asks first).
 Palette list (left panel): click shows a palette; double-click makes it the default for new projects.
 
 Self tests:  python3 -m pychar.model --selftest    python3 -m pychar.transform --selftest
+             python3 -m pychar.project --selftest  python3 -m pychar.history --selftest
              python3 -m pychar.petscii --selftest      python3 -m pychar.gif --selftest
 """
 from __future__ import annotations
@@ -79,7 +91,7 @@ if __package__ in (None, ""):                       # run as a plain script: pyt
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "pychar"
 
-from pychar import palette                          # noqa: E402
+from pychar import palette, project                 # noqa: E402
 from pychar.app import App                          # noqa: E402
 from pychar.model import CharSet                    # noqa: E402
 
@@ -89,7 +101,20 @@ def main() -> int:
         print(__doc__)
         return 0
     palette.startup()
-    App(CharSet()).run()
+    cs, status = CharSet(), ""
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if args:
+        path = Path(args[0]).expanduser().resolve()
+        if path.exists():
+            loaded, err = CharSet.load(path)
+            if err:
+                print(f"pychar: {err}", file=sys.stderr)
+                return 1
+            cs, status = loaded, f"Opened {path}"
+        else:
+            cs.path = project.with_ext(path)
+            status = f"New char set: {cs.path} (not saved yet)"
+    App(cs, status).run()
     return 0
 
 
