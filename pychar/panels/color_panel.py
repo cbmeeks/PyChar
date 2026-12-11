@@ -8,6 +8,9 @@ Multicolor 1 ($D022) and Multicolor 2 ($D023) take any of the 16 colors and are 
 
 Multicolor 1 / 2 can always be picked; drawing with them on a hi-res char switches it to multicolor.
 
+On the Map Editor's Hi-Res Bitmap tab the char color pen is the bitmap's cell color: any of the 16 colors (it draws
+the 1 bits; the color brush recolors cells with it).  Multicolor 1 / 2 are grayed out there, and Color Swaps hidden.
+
 Color Swaps (collapsed until its header is clicked): for Char color, Multicolor 1 and Multicolor 2, the two other pens
 are listed under it; clicking one swaps those two pens' pixels in the current char after a confirmation.  Multicolor
 chars only: hi-res has one drawn color.
@@ -21,7 +24,7 @@ import pygame
 from .. import constants
 from ..constants import ACCENT, BTN_HOT, COLOR_NAMES, DIM, GRID_LINE, PANEL, TEXT
 from ..model import COLORING_NAMES, PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2, PEN_NAMES, shown_color
-from ..widgets import ink_for
+from ..widgets import dim, ink_for
 from .base import Panel
 
 PEN_ORDER = (PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2)        # top to bottom; keys 1-4 in the same order
@@ -56,7 +59,8 @@ class ColorPanel(Panel):
         pygame.draw.rect(scr, PANEL, r)
         view = app.char_view
         x, y = r.x + 12, r.y + 8
-        char_pen = app.pen == PEN_CHAR
+        hires = app.on_hires
+        char_pen = app.pen == PEN_CHAR and not hires            # (the bitmap's cell color takes all 16)
 
         app.text("Colors  (click: set the active pen)", (x, y), DIM, app.small)
         y += 22
@@ -86,18 +90,29 @@ class ColorPanel(Panel):
         self.pen_hits = []
         for pen in PEN_ORDER:
             pr = pygame.Rect(x, y, r.w - 24, self.PEN_H - 4)
+            off = hires and pen in (PEN_MC1, PEN_MC2)           # no multicolor in the hi-res bitmap
             if pen == app.pen:
                 pygame.draw.rect(scr, BTN_HOT, pr, border_radius=4)
                 pygame.draw.rect(scr, ACCENT, pr, 2, border_radius=4)
             ci = app.pen_slot_color(pen)
             box = pygame.Rect(pr.x + 6, pr.y + 4, pr.h - 8, pr.h - 8)
-            pygame.draw.rect(scr, constants.C64[shown_color(ci) if pen == PEN_CHAR else ci], box)
+            shown = shown_color(ci) if pen == PEN_CHAR and not hires else ci
+            pygame.draw.rect(scr, dim(constants.C64[shown], 0.35) if off else constants.C64[shown], box)
             pygame.draw.rect(scr, GRID_LINE, box, 1)
             name = PEN_NAMES[pen]
-            if pen == PEN_CHAR:
+            if pen == PEN_CHAR and hires:
+                name = "Cell color  (hi-res bitmap)"
+            elif pen == PEN_CHAR:
                 name += f"  ({COLORING_NAMES[app.set.coloring].lower()})"
-            app.text(f"{PEN_KEYS[pen]}  {name}", (box.right + 8, pr.y + 1), TEXT, app.small)
-            if pen == PEN_CHAR:
+            app.text(f"{PEN_KEYS[pen]}  {name}", (box.right + 8, pr.y + 1), DIM if off else TEXT, app.small)
+            if off:
+                info = "not in the hi-res bitmap"
+            elif pen == PEN_CHAR and hires:
+                info = f"{COLOR_NAMES[ci]} ({ci}),  pixels on" + ("  (color brush on)" if app.hires_color_mode
+                                                                   else "")
+            elif pen == PEN_BG and hires:
+                info = f"{COLOR_NAMES[ci]}  {PEN_REG[pen]},  pixels off"
+            elif pen == PEN_CHAR:
                 info = f"{COLOR_NAMES[ci & 7]} ({ci & 7}),  {'multicolor' if ci >= 8 else 'hi-res'} char"
             else:
                 info = f"{COLOR_NAMES[ci]}  {PEN_REG[pen]}"
@@ -105,7 +120,10 @@ class ColorPanel(Panel):
             self.pen_hits.append((pr, pen))
             y += self.PEN_H
 
-        y = self.draw_swaps(x, y + 4, r.w - 24)
+        if hires:                                               # no swaps in the hi-res bitmap
+            self.swap_hits, self.swap_header = [], pygame.Rect(0, 0, 0, 0)
+        else:
+            y = self.draw_swaps(x, y + 4, r.w - 24)
         y += 4
         self.pal_hits = []
         head_y = y
@@ -138,7 +156,9 @@ class ColorPanel(Panel):
                 rgb = constants.C64[c]
                 self.hint = f"{c}  {COLOR_NAMES[c]}  #{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
         for pr, pen in self.pen_hits:
-            if pr.collidepoint(mouse) and pen in (PEN_MC1, PEN_MC2) and not view.multicolor:
+            if pr.collidepoint(mouse) and pen in (PEN_MC1, PEN_MC2) and hires:
+                self.hint = f"{PEN_NAMES[pen]}: the hi-res bitmap has one color a cell (plus the background)"
+            elif pr.collidepoint(mouse) and pen in (PEN_MC1, PEN_MC2) and not view.multicolor:
                 self.hint = (f"{PEN_NAMES[pen]}: char {app.cur} is hi-res, so drawing with it makes the char "
                              "multicolor")
         for sr, a, b in self.swap_hits:

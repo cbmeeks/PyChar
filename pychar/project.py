@@ -17,6 +17,9 @@ It is a ZIP archive (like PySprite's .pysprite), so it can grow (maps, previews,
   tilemap.bin     the Tile Map Editor's cells: W x H bytes, row by row, each a tile index
   screen_anims.bin, tilemap_anims.bin
                   which cells play an animation: W x H bytes each, 0 = static, k + 1 = animation k
+  bitmap.bin      the hi-res bitmap: 8000 bytes, as the C64 keeps a bitmap (model.py)
+  bitmap_colors.bin
+                  the hi-res bitmap's cell colors: 1000 bytes, each 0-15 (the 1 bits' color)
 Readers ignore entries they don't know.  A file with a higher "version" than this code knows is refused.
 
 Saving never overwrites a file that is not a PyChar project (so a CharPad file can't be clobbered), and writes a
@@ -73,6 +76,8 @@ def save_project(cs: CharSet, path: Path) -> str | None:
             z.writestr("tilemap.bin", bytes(cs.tilemap))
             z.writestr("screen_anims.bin", bytes(cs.screen_anim))
             z.writestr("tilemap_anims.bin", bytes(cs.map_anim))
+            z.writestr("bitmap.bin", bytes(cs.bitmap))
+            z.writestr("bitmap_colors.bin", bytes(cs.bitmap_colors))
         os.replace(tmp, path)
         tmp = None
     except OSError as e:
@@ -100,6 +105,7 @@ def load_project(path: Path) -> tuple[CharSet | None, str | None]:
             screen = z.read("screen.bin") if "screen.bin" in names else b""
             tilemap = z.read("tilemap.bin") if "tilemap.bin" in names else b""
             links = [z.read(n) if n in names else b"" for n in ("screen_anims.bin", "tilemap_anims.bin")]
+            bitmap = [z.read(n) if n in names else b"" for n in ("bitmap.bin", "bitmap_colors.bin")]
     except OSError as e:
         return None, f"Cannot read {path}: {e.strerror or e}"
     except zipfile.BadZipFile:
@@ -111,7 +117,7 @@ def load_project(path: Path) -> tuple[CharSet | None, str | None]:
     version = meta.get("version", 1)
     if isinstance(version, int) and version > VERSION:
         return None, f"{path.name} is from a newer PyChar (format version {version}; this one reads {VERSION})"
-    cs = CharSet.from_dict(meta, data, screen, tilemap, *links)
+    cs = CharSet.from_dict(meta, data, screen, tilemap, *links, *bitmap)
     cs.path = path
     return cs, None
 
@@ -132,6 +138,8 @@ def _selftest() -> int:
     cs.resize_map(2, 3)
     cs.tilemap[:] = bytes([2, 1, 0, 1, 2, 2])
     cs.screen_anim[5], cs.map_anim[3] = 1, 2
+    cs.set_bitmap_pixel(9, 17, 1)
+    cs.set_bitmap_color(41, 14)
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         assert save_project(cs, td / "a") is None and cs.path == td / "a.pychar"
@@ -143,6 +151,7 @@ def _selftest() -> int:
         assert back.tilemap == cs.tilemap and (back.map_w, back.map_h) == (2, 3)
         assert back.screen_anim == cs.screen_anim and back.map_anim == cs.map_anim and back.map_anim[3] == 2
         assert back.anims[1].kind == "tile" and back.clock == "pal" and back.coloring == "tile"
+        assert back.bitmap == cs.bitmap and back.bitmap_pixel(9, 17) == 1 and back.bitmap_colors[41] == 14
         with zipfile.ZipFile(td / "a.pychar") as z:
             assert z.namelist()[0] == "mimetype" and z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
             assert len(z.read("chars.bin")) == 20 * 8

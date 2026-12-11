@@ -7,6 +7,8 @@ Two tabs that work the same way, each on its own grid of cells (model.py), with 
                     tile's top-left corner at the mouse.  Right button erases (char 0).
   Tile Map Editor   paints tiles on the tile map (W x H tiles, 20 x 12 by default).  The brush is the current tile
                     (picking the tab shows the right panel's Tile Set).  Right button erases (tile 0).
+  Hi-Res Bitmap     draws pixels on a 320 x 200 hi-res bitmap, or with the color brush recolors its 8 x 8 cells
+                    (hires.py: its board's cells are pixels, so the tools below work the same way on it).
 
   pen / thick pen   stamps the brush (thick: 2 x 2 brushes); dragging stamps it again every full brush width /
                     height from where the stroke started, so tiles sit edge to edge
@@ -63,6 +65,8 @@ class Board:
     name = ""                   # for the status: "Screen", "Tile map"
     unit = ""                   # what a cell holds: "char", "tile" (also the kind of animation it plays)
     which = ""                  # its grid in the model: "screen", "tilemap"
+    grid_every = 1              # the grid's lines: every this many cells
+    max_zoom_floor = MAX_ZOOM   # zooming in goes at least this far
 
     def __init__(self, panel: MapPanel):
         self.panel = panel
@@ -272,14 +276,16 @@ class TileMapBoard(Board):
 class MapPanel(Panel):
     TAB_H = 36
     HEAD_H = 42                 # the Width / Height row
-    TABS = (("Screen Editor", "screen"), ("Tile Map Editor", "tilemap"))
+    TABS = (("Screen Editor", "screen"), ("Tile Map Editor", "tilemap"), ("Hi-Res Bitmap", "hires"))
     FIELD_W = 70
     BAR_W = 8                   # the scroll bars
 
     def __init__(self, app):
         super().__init__(app)
         self.tabs = [Button(label, tab) for label, tab in self.TABS]
-        self.boards = {"screen": ScreenBoard(self), "tilemap": TileMapBoard(self)}
+        from .hires import HiResBoard              # (it builds on Board, here)
+        self.boards = {"screen": ScreenBoard(self), "tilemap": TileMapBoard(self), "hires": HiResBoard(self)}
+        self.ghosted: set[tuple[int, int]] = set()  # ghost spots drawn this frame (a cell is drawn once)
         self.grid = True
         self.view = pygame.Rect(0, 0, 0, 0)     # where the grid is shown
         self.panning: tuple[int, int] | None = None
@@ -350,7 +356,14 @@ class MapPanel(Panel):
         self.apply()
         self.escape()
         app.map_tab = tab
-        if tab == "tilemap":
+        if app.editor.open_fold == "anim":
+            app.editor.open_fold = None
+        app.editor.layout_strip()
+        if tab == "hires":
+            app.hires_pen()
+            app.status = ("Hi-Res Bitmap: pen 2 (cell color) draws pixels, pen 1 / right button clears them; the color "
+                          "brush (under the film strip) recolors whole cells instead")
+        elif tab == "tilemap":
             app.set_view("tiles")                   # the brush is the current tile
             app.status = ("Tile Map Editor: paint with the current tile (pick it in the Tile Set panel), right "
                           "button erases (tile 0)")
@@ -420,7 +433,7 @@ class MapPanel(Panel):
         cw, ch = b.cell_px
         pw, ph = b.w * cw, b.h * ch
         b.fit_zoom = max(1, min(v.w // pw, v.h // ph)) if v.w > 0 and v.h > 0 else 1
-        b.max_zoom = max(b.fit_zoom, MAX_ZOOM)
+        b.max_zoom = max(b.fit_zoom, b.max_zoom_floor)
         if b.at_fit:
             b.zoom = b.fit_zoom
         b.zoom = max(1, min(b.max_zoom, b.zoom))
@@ -501,7 +514,8 @@ class MapPanel(Panel):
         # the Width / Height row
         hy = body.y + 8
         x = body.x + 14
-        for which, label in (("w", "Width:"), ("h", "Height:")):
+        hires = b.which == "hires"
+        for which, label in (() if hires else (("w", "Width:"), ("h", "Height:"))):
             app.text(label, (x, hy + 5), DIM)
             x += app.font.size(label)[0] + 8
             f = pygame.Rect(x, hy, self.FIELD_W, 28)
@@ -517,33 +531,48 @@ class MapPanel(Panel):
             else:
                 app.text(self.field_text(which), (inner.x, inner.y), TEXT)
             x = f.right + 20
-        cells_txt = f"{b.unit}s,  {b.w * b.h} cells"
+        if hires:                                               # a fixed size: no fields, nothing to play
+            self.fields = {"w": pygame.Rect(0, 0, 0, 0), "h": pygame.Rect(0, 0, 0, 0)}
+            x += 12
+            app.text(f"{b.w} x {b.h}", (x - 12, hy + 5), TEXT)
+            x += app.font.size(f"{b.w} x {b.h}")[0] + 8
+            cells_txt = "pixels,  40x25 cells of 8x8"
+        else:
+            cells_txt = f"{b.unit}s,  {b.w * b.h} cells"
         app.text(cells_txt, (x - 12, hy + 7), DIM, app.small)
         sep_x = x - 12 + app.small.size(cells_txt)[0] + 12
         pygame.draw.line(scr, GRID_LINE, (sep_x, hy + 4), (sep_x, hy + 24))
-        size = b.w * b.h                                        # one byte a cell, as exported
-        app.text(f"{size} bytes (${size:04X})", (sep_x + 12, hy + 7), DIM, app.small)
+        if hires:
+            size_txt = "9000 bytes: 8000 bitmap ($1F40) + 1000 colors ($03E8)"
+        else:
+            size = b.w * b.h                                    # one byte a cell, as exported
+            size_txt = f"{size} bytes (${size:04X})"
+        app.text(size_txt, (sep_x + 12, hy + 7), DIM, app.small)
         zl = f"zoom {b.zoom}x"
         zx = body.right - 14 - app.font.size(zl)[0]
         app.text(zl, (zx, hy + 5), DIM if not self.paintable else TEXT)
         sep2 = zx - 12
-        pygame.draw.line(scr, GRID_LINE, (sep2, hy + 2), (sep2, hy + 26))
         bx = sep2 - 12
-        for pb in reversed(self.play_buttons):
-            bx -= 34
-            pb.rect = pygame.Rect(bx, hy - 1, 34, 30)
-            bx -= 4
-        sep3 = bx - 8                                           # | Attributes | Play Stop | zoom
-        pygame.draw.line(scr, GRID_LINE, (sep3, hy + 2), (sep3, hy + 26))
-        self.attr_button.rect = pygame.Rect(sep3 - 12 - 34, hy - 1, 34, 30)
-        sep4 = self.attr_button.rect.x - 12
-        pygame.draw.line(scr, GRID_LINE, (sep4, hy + 2), (sep4, hy + 26))
-        for pb in self.play_buttons + [self.attr_button]:
-            active = (pb.action == "play" and self.playing) or (pb.action == "attrs" and self.show_attrs)
-            pygame.draw.rect(scr, ACCENT if active else BTN_HOT if pb.rect.collidepoint(mouse) else BAR, pb.rect,
-                             border_radius=5)
-            mark = pygame.transform.smoothscale(icon(pb.action, active), (20, 20))
-            scr.blit(mark, mark.get_rect(center=pb.rect.center))
+        if hires:
+            for pb in self.play_buttons + [self.attr_button]:
+                pb.rect = pygame.Rect(0, 0, 0, 0)
+        else:
+            pygame.draw.line(scr, GRID_LINE, (sep2, hy + 2), (sep2, hy + 26))
+            for pb in reversed(self.play_buttons):
+                bx -= 34
+                pb.rect = pygame.Rect(bx, hy - 1, 34, 30)
+                bx -= 4
+            sep3 = bx - 8                                           # | Attributes | Play Stop | zoom
+            pygame.draw.line(scr, GRID_LINE, (sep3, hy + 2), (sep3, hy + 26))
+            self.attr_button.rect = pygame.Rect(sep3 - 12 - 34, hy - 1, 34, 30)
+            sep4 = self.attr_button.rect.x - 12
+            pygame.draw.line(scr, GRID_LINE, (sep4, hy + 2), (sep4, hy + 26))
+            for pb in self.play_buttons + [self.attr_button]:
+                active = (pb.action == "play" and self.playing) or (pb.action == "attrs" and self.show_attrs)
+                pygame.draw.rect(scr, ACCENT if active else BTN_HOT if pb.rect.collidepoint(mouse) else BAR, pb.rect,
+                                 border_radius=5)
+                mark = pygame.transform.smoothscale(icon(pb.action, active), (20, 20))
+                scr.blit(mark, mark.get_rect(center=pb.rect.center))
         hover_play = next((pb for pb in self.play_buttons + [self.attr_button] if pb.rect.collidepoint(mouse)), None)
 
         self.view = pygame.Rect(body.x + 10, hy + self.HEAD_H, body.w - 20, body.bottom - hy - self.HEAD_H - 10)
@@ -565,17 +594,19 @@ class MapPanel(Panel):
         scr.set_clip(v)
         pygame.draw.rect(scr, constants.C64[app.set.bg], (ox, oy, tw, th))
         b.draw_cells(scr, v)
-        if self.grid and min(sw, sh) >= GRID_MIN:
+        g = b.grid_every
+        if self.grid and min(sw, sh) * g >= GRID_MIN:
             top, bottom = max(v.y, oy), min(v.bottom, oy + th)
             left, right = max(v.x, ox), min(v.right, ox + tw)
-            for c in range(max(1, (left - ox) // sw), min(b.w, (right - ox) // sw + 1)):
-                gx = ox + c * sw
+            gw, gh = sw * g, sh * g
+            for c in range(max(1, (left - ox) // gw), min(-(-b.w // g), (right - ox) // gw + 1)):
+                gx = ox + c * gw
                 pygame.draw.line(scr, GRID_LINE, (gx, top), (gx, bottom - 1))
-            for rr in range(max(1, (top - oy) // sh), min(b.h, (bottom - oy) // sh + 1)):
-                gy = oy + rr * sh
+            for rr in range(max(1, (top - oy) // gh), min(-(-b.h // g), (bottom - oy) // gh + 1)):
+                gy = oy + rr * gh
                 pygame.draw.line(scr, GRID_LINE, (left, gy), (right - 1, gy))
 
-        if self.step is None and min(sw, sh) >= GRID_MIN:      # stopped: mark the animated cells
+        if self.step is None and min(sw, sh) >= GRID_MIN and not hires:     # stopped: mark the animated cells
             linked = app.set.linked_cells(b.which)
             if linked:
                 c0, r0 = max(0, (v.x - ox) // sw), max(0, (v.y - oy) // sh)
@@ -587,10 +618,11 @@ class MapPanel(Panel):
                         x1, y1 = ox + (cx + 1) * sw - 1, oy + cy * sh
                         pygame.draw.polygon(scr, ACCENT, [(x1 - k, y1), (x1, y1), (x1, y1 + k)])
 
-        if self.show_attrs:
+        if self.show_attrs and not hires:
             self.draw_attrs(v, sw, sh)
 
         # the shape being dragged, else the brush under the mouse
+        self.ghosted.clear()
         st = self.stroke
         cell = self.cell_at(mouse)
         if st is not None and st["shape"] is not None:
@@ -649,6 +681,10 @@ class MapPanel(Panel):
         elif cell is not None:
             name = app.editor.NAMES.get(app.tool, app.tool)
             k = cell[1] * b.w + cell[0]
+            if b.which == "hires":
+                self.hint = f"{b.readout(*cell)}    {name}: {b.brush_name()}  (right: " + (
+                    "pick up the cell's color)" if app.hires_color_mode else "pixels off)")
+                return
             here = f"x {cell[0]}  y {cell[1]}  {b.unit} {b.cells[k]}"
             link = b.links[k]
             if link and link <= len(app.set.anims):
@@ -728,7 +764,14 @@ class MapPanel(Panel):
         return f"attr {a:X}" + (f" (char {i})" if self.b.which == "tilemap" else "")
 
     def blit_ghost(self, i: int, x: int, y: int) -> None:
-        g = self.b.ghost(i)
+        b = self.b
+        spot = getattr(b, "ghost_spot", None)
+        if spot is not None:                                    # the bitmap: a pixel, or the whole cell
+            x, y, n = spot(x, y)
+            if (x, y) in self.ghosted:
+                return
+            self.ghosted.add((x, y))
+        g = b.ghost(i)
         r = self.cell_rect(x, y)
         if g is not None:
             self.app.screen.blit(g, r)
@@ -740,6 +783,11 @@ class MapPanel(Panel):
     def set_cell(self, x: int, y: int, vl: tuple[int, int]) -> None:
         """Cell (x, y) gets value and link vl."""
         b = self.b
+        put = getattr(b, "put", None)
+        if put is not None:                                     # the bitmap: a pixel, or its cell's color
+            if put(x, y, vl[0]):
+                self.stroke["changed"] = True
+            return
         if 0 <= x < b.w and 0 <= y < b.h:
             k = y * b.w + x
             cells, links = b.cells, b.links
@@ -795,15 +843,18 @@ class MapPanel(Panel):
         """Flood the touching cells (4 ways) that hold the same value as (x, y) with the brush's pattern."""
         b, st = self.b, self.stroke
         w, h, cells, links = b.w, b.h, b.cells, b.links
-        target = (cells[y * w + x], links[y * w + x])
-        bw, bh, values, brush_links = st["brush"]
-        if bw * bh == 1 and (values[0], brush_links[0]) == target:
-            return
+        value_at = getattr(b, "value_at", None)                 # the bitmap: the color each pixel shows
+        if value_at is None:
+            def value_at(cx: int, cy: int) -> tuple[int, int]:
+                return cells[cy * w + cx], links[cy * w + cx]
+            bw, bh, values, brush_links = st["brush"]
+            if bw * bh == 1 and (values[0], brush_links[0]) == value_at(x, y):
+                return
+        target = value_at(x, y)
         area, todo = set(), [(x, y)]
         while todo:
             cx, cy = todo.pop()
-            if (cx, cy) in area or not (0 <= cx < w and 0 <= cy < h) or \
-                    (cells[cy * w + cx], links[cy * w + cx]) != target:
+            if (cx, cy) in area or not (0 <= cx < w and 0 <= cy < h) or value_at(cx, cy) != target:
                 continue
             area.add((cx, cy))
             todo += [(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)]
@@ -969,6 +1020,11 @@ class MapPanel(Panel):
             return
         if app.editor.open_fold is not None:                    # painting folds the spray size away
             app.editor.open_fold = None
+        if b.which == "hires" and app.hires_color_mode and button == 3:     # the color brush: pick up a color
+            c = app.set.bitmap_colors[app.set.bitmap_cell(*cell)]
+            app.hires_color = c
+            app.status = f"Cell color: {constants.COLOR_NAMES[c]} ({c}), picked up from the cell"
+            return
         bw, bh, values, links = b.brush()
         brush = (bw, bh, values, links) if button == 1 else (bw, bh, [0] * (bw * bh), [0] * (bw * bh))
         self.stroke = {"brush": brush, "origin": cell, "stamped": set(), "shape": None, "changed": False,
@@ -979,7 +1035,7 @@ class MapPanel(Panel):
             self.stroke = None
             if changed:
                 app.mark()
-                app.status = f"Filled with {b.brush_name() if button == 1 else b.unit + ' 0'} (Ctrl+Z undoes)"
+                app.status = f"Filled with {b.brush_name() if button == 1 else 'the background' if b.which == 'hires' else b.unit + ' 0'} (Ctrl+Z undoes)"
             return
         if app.tool in SHAPES:
             self.stroke["shape"] = (cell, cell)
