@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pygame
 
-from . import constants, filedialog, palette, petscii, project
+from . import charpad, constants, filedialog, palette, petscii, project
 from .appicon import make_icon
 from .constants import (ACCENT, ALERT, BAR, BTN, BTN_HOT, BTN_OFF, CHAR_H, CHAR_W, COLOR_NAMES, DIM, GRID_LINE,
                         MAX_CHARS, MAX_TILES, PANEL, TEXT, UI_BG, UNDO_LEVELS, WARN)
@@ -23,7 +23,7 @@ from .panels.editor_panel import EditorPanel
 from .reference import Reference
 from .widgets import Button, TextEdit
 
-LATER = {"import", "export", "compress"}     # top bar buttons not working yet (grayed)
+LATER = {"export", "compress"}     # top bar buttons not working yet (grayed)
 DEFAULT_FILE = "chars.pychar"
 
 
@@ -917,6 +917,79 @@ class App:
         self.replace_set(cs, f"Opened {cs.path}  ({plural(len(cs.chars), 'char')}, {plural(len(cs.tiles), 'tile')})")
         return None
 
+    @property
+    def last_import_dir(self) -> Path:
+        """The folder of the last file imported (its own: not the project, image or GIF folders)."""
+        return self.history.folder("import_dir", self.last_dir)
+
+    @last_import_dir.setter
+    def last_import_dir(self, folder: Path) -> None:
+        self.history.remember("import_dir", folder)
+
+    def import_file(self) -> None:
+        start = self.last_import_dir
+        self.ask_file(lambda: filedialog.ask_open("Import a CharPad project", start, filedialog.IMPORT_FILTERS),
+                      self.imported,
+                      lambda: self.prompt("Import a CharPad project (.ctm)", str(start) + os.sep,
+                                          lambda t: self.imported(self.resolve(t, ext=False)) if t
+                                          else "Enter a file name"))
+
+    def imported(self, path: Path) -> str | None:
+        """Read a CharPad project to import (read only: the file is never written, and never becomes the project's
+        file), then ask whether it becomes a new project or is added to this one."""
+        path = Path(path)
+        self.last_import_dir = path.parent
+        cs, info = charpad.read_charpad(path)
+        if cs is None:
+            self.warn(info)
+            return info
+        what = f"{path.name} ({info})"
+        self.choose(f"Import {what}.  Make it a new project, or add its chars (and tiles) to the end of this one?",
+                    [("New project", lambda: self.unsaved_then("Start a new project",
+                                                               lambda: self.import_new(cs, path.name))),
+                     ("Append", lambda: self.import_append(cs, path.name)), ("Cancel", None)])
+        return None
+
+    def import_new(self, cs: CharSet, name: str) -> None:
+        """The imported set as a new project: no file yet, so Save asks where (the imported file is never written)."""
+        cs.palette = self.set.palette                   # keep showing the palette in use
+        cs.path = None
+        self.replace_set(cs, f"Imported {name} as a new project: {plural(len(cs.chars), 'char')}, "
+                             f"{plural(len(cs.tiles), 'tile')} (not saved yet)")
+
+    def import_append(self, cs: CharSet, name: str) -> None:
+        """The imported chars after this set's, each in the color it showed in the import; its tiles too when this
+        set has none (it takes their size) or has the same tile size.  This set's coloring, background and
+        multicolors stay.  One undo step."""
+        first, n = len(self.set.chars), len(cs.chars)
+        if first + n > MAX_CHARS:
+            self.warn(f"Not appended: {name} has {plural(n, 'char')} and this set {first}, but a set holds at most "
+                      f"{MAX_CHARS}.  Delete chars first, or import it as a new project.")
+            return
+        for i, c in enumerate(cs.chars):
+            tiles = cs.tiles_using([i])
+            color = cs.char_color(i, tiles[0] if tiles else None)
+            self.set.chars.append(Char(bytes(c.data), color, c.attr))
+        note = ""
+        if cs.tiles:
+            if self.set.tiles and (cs.tile_w, cs.tile_h) != (self.set.tile_w, self.set.tile_h):
+                note = (f"; its {plural(len(cs.tiles), 'tile')} skipped: {cs.tile_w}x{cs.tile_h}, this set's tiles "
+                        f"are {self.set.tile_w}x{self.set.tile_h}")
+            else:
+                if not self.set.tiles:
+                    self.set.tile_w, self.set.tile_h = cs.tile_w, cs.tile_h
+                room = MAX_TILES - len(self.set.tiles)
+                added = cs.tiles[:room]
+                start = len(self.set.tiles)
+                self.set.tiles.extend(Tile([c + first for c in t.chars], t.color) for t in added)
+                note = f" and {plural(len(added), 'tile')} as tiles {start}-{start + len(added) - 1}" if added else ""
+                if len(added) < len(cs.tiles):
+                    note += f" ({len(cs.tiles) - len(added)} more did not fit: at most {MAX_TILES} tiles)"
+        self.clear_caches()
+        self.mark()
+        self.select(first)
+        self.status = f"Appended {name}: {plural(n, 'char')} as chars {first}-{first + n - 1}{note}"
+
     def update_caption(self) -> None:
         name = self.set.path.name if self.set.path else "untitled"
         pygame.display.set_caption(f"PyChar - {name}{' *' if self.dirty else ''}")
@@ -951,6 +1024,8 @@ class App:
             self.unsaved_then("Start a new char set", self.new)
         elif action == "open":
             self.unsaved_then("Open another char set", self.open)
+        elif action == "import":
+            self.import_file()
         elif action == "save":
             self.save()
         elif action == "save_as":
@@ -1114,6 +1189,12 @@ class App:
         if want != self.key_repeat:
             self.key_repeat = want
             pygame.key.set_repeat(400, 35) if want else pygame.key.set_repeat()
+
+    def choose(self, message: str, options: list[tuple[str, object]]) -> None:
+        """A dialog with a button per option: (label, fn), fn None = cancel.  Enter = the first option, Esc = the
+        last; keys 1-n pick by number."""
+        self.dialog = {"steps": [message], "step": 0,
+                       "options": [(Button(label, str(i)), fn) for i, (label, fn) in enumerate(options)]}
 
     def confirm(self, steps: list[str], on_yes) -> None:
         """Yes / Cancel dialog.  Every message in steps has to be confirmed in turn before on_yes runs."""

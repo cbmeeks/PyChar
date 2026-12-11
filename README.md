@@ -4,7 +4,7 @@ A Commodore 64 character set and tile editor written in Python with PyGame, in t
 PySprite's sibling and uses the same layout: the colors and pens on the left, the Char Editor in the middle (with
 the same two tool columns), and the Char Set / Tile Set on the right.
 
-New, Open, Save, Save As, Undo, Redo and Exit work. Import, Export and Compress are grayed out until a later
+New, Open, Import, Save, Save As, Undo, Redo and Exit work. Export and Compress are grayed out until a later
 version.
 
 ## Running
@@ -16,6 +16,30 @@ A file that doesn't exist yet starts a new char set that Save writes there.
 
 `python3 -m pychar --help` lists every key and mouse action. `python3 -m pychar.install_desktop` adds PyChar, with
 its icon, to the desktop's app grid / menu (Fedora's Activities; `--uninstall` removes it).
+
+## Importing CharPad projects
+
+Import (Ctrl+I) reads a CharPad project, `.ctm`: every format version, 1 to 9 (CharPad 1.0 through CharPad Pro 3.x,
+including the "82" files CharPad 3.0 wrote as version 8). PyChar takes everything it supports:
+
+- the chars, their materials (as attributes), the char / tile / project colors and the coloring method;
+- background, multicolor 1 and multicolor 2;
+- the tiles and their size.
+
+The map, tile names and tags, and $D024 are left out. A set holds at most 256 chars and 256 tiles of up to 8 x 8,
+so anything beyond that is cut (the import says what). PyChar shows chars the way multicolor text mode does, so a
+hi-res or ECM project's colors 8-15 show as 0-7, and the bitmap modes' colors are approximated.
+
+After reading the file, Import asks:
+
+- **New project**: the import replaces the open set (asking first about unsaved changes). It has no file yet, so
+  Save asks for a new `.pychar`.
+- **Append**: its chars go after this set's, each in the color it showed in CharPad. Its tiles come too if this set
+  has no tiles (it takes their size) or the same tile size. This set's coloring and colors stay. One undo step.
+- **Cancel**.
+
+The `.ctm` file is only read: Import never writes it, or anything next to it. The import dialog remembers its own
+folder, separate from the project folder.
 
 ## Attributes
 
@@ -124,3 +148,6 @@ animation shows asks first, then removes those frames.
     python3 -m pychar.palette --selftest
     python3 -m pychar.petscii --selftest
     python3 -m pychar.gif --selftest
+    python3 -m pychar.project --selftest
+    python3 -m pychar.history --selftest
+    python3 -m pychar.charpad --selftest [folders...]    # also reads every .ctm in the folders
