@@ -41,7 +41,7 @@ import random
 import pygame
 
 from .. import constants
-from ..constants import ACCENT, BAR, BTN_HOT, CHAR_H, CHAR_W, DIM, GRID_LINE, PANEL, TEXT, UI_BG
+from ..constants import ACCENT, ATTR_GREEN, BAR, BTN_HOT, CHAR_H, CHAR_W, DIM, GRID_LINE, PANEL, TEXT, UI_BG
 from ..icons import icon
 from ..model import frame_seconds, play_order, valid_screen_size
 from ..widgets import Button, TextEdit
@@ -54,6 +54,7 @@ CHUNK = 256                     # cells compared at once when looking for the on
 MAX_ZOOM = 24                   # at least this far in (more when the grid fits bigger)
 GHOST_ALPHA = 170
 GRID_MIN = 16                   # the grid shows when a cell is at least this many screen pixels
+ATTR_MIN = 12                   # attribute digits show when a char is at least this many screen pixels wide
 LIST_ROW, LIST_W, LIST_ROWS = 40, 300, 8    # the animation list: row height, width, rows shown at once
 
 
@@ -292,6 +293,10 @@ class MapPanel(Panel):
         self.play_start = 0                     # pygame ticks when Play was pressed
         self.play_buttons = [Button("Play the animated cells (the Anim Set's speed)", "play"),
                              Button("Stop: back to the first frames", "stop")]
+        self.show_attrs = False                 # Attributes: each char's attribute over the map (both tabs)
+        self.attr_button = Button("Attributes: show each char's attribute in hex (0 is not shown)", "attrs")
+        self.attr_fonts: dict[int, pygame.font.Font] = {}
+        self.attr_digits: dict[tuple[int, int], tuple[pygame.Surface, pygame.Surface]] = {}
         self.list_scroll = 0                    # the animation list (the film strip's window)
         self.list_rows: list[tuple[pygame.Rect, int]] = []
         self.list_rect = pygame.Rect(0, 0, 0, 0)
@@ -528,13 +533,18 @@ class MapPanel(Panel):
             bx -= 34
             pb.rect = pygame.Rect(bx, hy - 1, 34, 30)
             bx -= 4
-        for pb in self.play_buttons:
-            active = pb.action == "play" and self.playing
+        sep3 = bx - 8                                           # | Attributes | Play Stop | zoom
+        pygame.draw.line(scr, GRID_LINE, (sep3, hy + 2), (sep3, hy + 26))
+        self.attr_button.rect = pygame.Rect(sep3 - 12 - 34, hy - 1, 34, 30)
+        sep4 = self.attr_button.rect.x - 12
+        pygame.draw.line(scr, GRID_LINE, (sep4, hy + 2), (sep4, hy + 26))
+        for pb in self.play_buttons + [self.attr_button]:
+            active = (pb.action == "play" and self.playing) or (pb.action == "attrs" and self.show_attrs)
             pygame.draw.rect(scr, ACCENT if active else BTN_HOT if pb.rect.collidepoint(mouse) else BAR, pb.rect,
                              border_radius=5)
             mark = pygame.transform.smoothscale(icon(pb.action, active), (20, 20))
             scr.blit(mark, mark.get_rect(center=pb.rect.center))
-        hover_play = next((pb for pb in self.play_buttons if pb.rect.collidepoint(mouse)), None)
+        hover_play = next((pb for pb in self.play_buttons + [self.attr_button] if pb.rect.collidepoint(mouse)), None)
 
         self.view = pygame.Rect(body.x + 10, hy + self.HEAD_H, body.w - 20, body.bottom - hy - self.HEAD_H - 10)
         v = self.view
@@ -576,6 +586,9 @@ class MapPanel(Panel):
                     if c0 <= cx < c1 and r0 <= cy < r1:
                         x1, y1 = ox + (cx + 1) * sw - 1, oy + cy * sh
                         pygame.draw.polygon(scr, ACCENT, [(x1 - k, y1), (x1, y1), (x1, y1 + k)])
+
+        if self.show_attrs:
+            self.draw_attrs(v, sw, sh)
 
         # the shape being dragged, else the brush under the mouse
         st = self.stroke
@@ -640,7 +653,79 @@ class MapPanel(Panel):
             link = b.links[k]
             if link and link <= len(app.set.anims):
                 here += f' (animation "{app.set.anims[link - 1].name}")'
+            if self.show_attrs:
+                here += f"  {self.attr_at(mouse, cell)}"
             self.hint = f"{here}    {name}: {b.brush_name()}  (right: erase)"
+
+    # ---- attributes ----
+
+    def char_box(self, sw: int, sh: int) -> tuple[int, int, int, int]:
+        """(chars across, chars down, char width, char height) of one map cell on screen."""
+        cs = self.app.set
+        across, down = (cs.tile_w, cs.tile_h) if self.b.which == "tilemap" else (1, 1)
+        return across, down, sw // across, sh // down
+
+    def cell_chars(self, value: int) -> list[int]:
+        """The chars a cell value shows: itself on the screen, the tile's chars on the tile map."""
+        cs = self.app.set
+        if self.b.which != "tilemap":
+            return [value]
+        return cs.tiles[value].chars if value < len(cs.tiles) else []
+
+    def attr_digit(self, a: int, px: int) -> tuple[pygame.Surface, pygame.Surface]:
+        """Attribute a's hex digit at font size px: (green text, its dark shadow), cached."""
+        key = (a, px)
+        got = self.attr_digits.get(key)
+        if got is None:
+            font = self.attr_fonts.get(px)
+            if font is None:
+                font = self.attr_fonts[px] = pygame.font.SysFont("dejavusans,sans", px, bold=True)
+            got = self.attr_digits[key] = (font.render(f"{a:X}", True, ATTR_GREEN), font.render(f"{a:X}", True, (0, 0, 0)))
+        return got
+
+    def draw_attrs(self, v: pygame.Rect, sw: int, sh: int) -> None:
+        """Each char's nonzero attribute as a green hex digit in its middle (the chars on display: an
+        animated cell shows its current frame's).  Nothing when the chars are too small on screen."""
+        app, b, scr = self.app, self.b, self.app.screen
+        across, down, cw, ch = self.char_box(sw, sh)
+        if cw < ATTR_MIN:
+            return
+        chars = app.set.chars
+        if not any(c.attr for c in chars):
+            return
+        px = max(10, min(24, int(min(cw, ch) * 0.62)))
+        ox, oy = b.origin
+        shown = app.set.shown_cells(b.which, self.step)
+        c0, r0 = max(0, (v.x - ox) // sw), max(0, (v.y - oy) // sh)
+        c1, r1 = min(b.w, -(-(v.right - ox) // sw)), min(b.h, -(-(v.bottom - oy) // sh))
+        for cy in range(r0, r1):
+            for cx in range(c0, c1):
+                for k, i in enumerate(self.cell_chars(shown[cy * b.w + cx])):
+                    a = chars[i].attr if i < len(chars) else 0
+                    if not a:
+                        continue
+                    text, shadow = self.attr_digit(a, px)
+                    x = ox + cx * sw + (k % across) * cw + (cw - text.get_width()) // 2
+                    y = oy + cy * sh + (k // across) * ch + (ch - text.get_height()) // 2
+                    scr.blit(shadow, (x + 1, y + 1))
+                    scr.blit(text, (x, y))
+
+    def attr_at(self, mouse, cell: tuple[int, int]) -> str:
+        """The status bar's note on the attribute under the mouse."""
+        b = self.b
+        z = b.zoom
+        across, down, cw, ch = self.char_box(b.cell_px[0] * z, b.cell_px[1] * z)
+        if cw < ATTR_MIN:
+            return "(zoom in to see the attributes)"
+        value = self.app.set.shown_cells(b.which, self.step)[cell[1] * b.w + cell[0]]
+        ox, oy = b.origin
+        lx = min(across - 1, (mouse[0] - ox - cell[0] * b.cell_px[0] * z) // cw)
+        ly = min(down - 1, (mouse[1] - oy - cell[1] * b.cell_px[1] * z) // ch)
+        cs_chars = self.cell_chars(value)
+        k = ly * across + lx
+        i = cs_chars[k] if 0 <= k < len(cs_chars) else 0
+        a = self.app.set.chars[i].attr if i < len(self.app.set.chars) else 0
+        return f"attr {a:X}" + (f" (char {i})" if self.b.which == "tilemap" else "")
 
     def blit_ghost(self, i: int, x: int, y: int) -> None:
         g = self.b.ghost(i)
@@ -856,6 +941,11 @@ class MapPanel(Panel):
                 if pb.rect.collidepoint(pos):
                     self.play() if pb.action == "play" else self.stop()
                     return
+            if self.attr_button.rect.collidepoint(pos):
+                self.show_attrs = not self.show_attrs
+                app.status = ("Attributes shown: each char's in hex (0 is not shown)" if self.show_attrs
+                              else "Attributes hidden")
+                return
             for which, f in self.fields.items():
                 if f.collidepoint(pos):
                     if self.focus != which:

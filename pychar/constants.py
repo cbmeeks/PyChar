@@ -40,6 +40,7 @@ TEXT = (225, 225, 230)
 DIM = (130, 130, 145)
 ACCENT = (90, 160, 255)
 GRID_LINE = (70, 70, 86)
+ATTR_GREEN = (90, 235, 90)       # the Map Editor's attribute digits
 BTN = (62, 62, 80)
 BTN_HOT = (84, 84, 110)
 BTN_OFF = (44, 44, 54)

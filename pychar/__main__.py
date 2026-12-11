@@ -81,6 +81,8 @@ Map Editor: two tabs, Screen Editor and Tile Map Editor, each with its own size,
        tile in the right panel, or the same animation again, goes back).  Play / Stop (top right, left of the zoom)
        run every animated cell at the Anim Set's clock / timer / Ping-Pong; stopped, they show their first frame
        (marked in a corner).  Export writes the first frames.  The header shows the size in bytes (one a cell).
+       Attributes (the button left of Play): each char's attribute, in green hex in its middle (0 is not
+       shown; on the tile map every char of each tile); hidden when the chars are under 12 pixels on screen.
 Anim Set: Char Animations / Tile Animations (they follow the right panel's Char Set / Tile Set tab).  New,
        Rename, Delete an animation; Add Frame adds the chars selected in the right panel (or the current tile)
        after the selected frame and moves on to the next; Remove Frame.  Play / Pause / Stop (Space plays or
