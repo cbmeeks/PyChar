@@ -19,6 +19,11 @@ All three colors are kept, so switching the method loses nothing.
 Tiles (CharPad style): each tile is a W x H grid (1-8 each, the same size for the whole set) of char indices, row by
 row.  Many tiles can use the same char.  A new set has no tiles.
 
+Animations: named chains of frames, each frame a char index ("char" animations) or a tile index ("tile"
+animations), played in the Animation Set workspace (panels/anim_panel.py).  They follow the chars and tiles when
+those are inserted or deleted, and are undone with them.  How fast they play (the clock, the timer and Ping-Pong) is
+one setting for the whole set, not undone.
+
 Self test:  python3 -m pychar.model --selftest
 """
 from __future__ import annotations
@@ -41,6 +46,11 @@ MAX_TILE = 8                # tiles are at most 8 x 8 chars
 COLORINGS = ("project", "tile", "char")
 COLORING_NAMES = {"project": "Per Project", "tile": "Per Tile", "char": "Per Char"}
 DEFAULT_COLORING = "char"
+CLOCKS = {"ntsc": 60, "pal": 50}   # frames a second
+DEFAULT_CLOCK = "ntsc"
+DEFAULT_DELAY = 80          # 12 fps on NTSC (10 on PAL): 60 fps is far too fast for most animations
+MAX_DELAY = 99
+ANIM_KINDS = ("char", "tile")
 
 
 def is_multicolor(color: int) -> bool:
@@ -153,6 +163,37 @@ class Tile:
         return tuple(self.chars), self.color
 
 
+def frame_seconds(clock: str, delay: int) -> float:
+    """How long one animation frame shows: the clock's rate slowed by the delay, fps = rate * (100 - delay) / 100.
+    NTSC: delay 0 = 60 fps, 50 = 30 fps, 75 = 15 fps, 80 = 12 fps, 99 = 0.6 fps."""
+    delay = max(0, min(MAX_DELAY, int(delay)))
+    return 1.0 / (CLOCKS.get(clock, CLOCKS[DEFAULT_CLOCK]) * (100 - delay) / 100)
+
+
+class Animation:
+    """A named chain of frames: char indices (kind "char") or tile indices (kind "tile"); a frame may repeat."""
+
+    def __init__(self, name: str = "", kind: str = "char", frames: list[int] | None = None):
+        self.name = name
+        self.kind = kind if kind in ANIM_KINDS else "char"
+        self.frames = list(frames or [])
+
+    def to_json(self) -> dict:
+        return {"name": self.name, "type": self.kind, "frames": list(self.frames)}
+
+    @classmethod
+    def from_json(cls, d) -> Animation | None:
+        """None when d is not an animation; bad frames are left out."""
+        if not isinstance(d, dict):
+            return None
+        frames = d.get("frames") if isinstance(d.get("frames"), list) else []
+        return cls(str(d.get("name") or "animation"), d.get("type", "char"),
+                   [f for f in frames if isinstance(f, int) and not isinstance(f, bool) and f >= 0])
+
+    def as_tuple(self) -> tuple:
+        return self.name, self.kind, tuple(self.frames)
+
+
 class CharSet:
     def __init__(self, count: int = DEFAULT_CHARS):
         self.chars = [Char() for _ in range(count)]
@@ -163,6 +204,10 @@ class CharSet:
         self.mc2 = DEFAULT_MC2          # $D023
         self.color = DEFAULT_COLOR      # the char color when the coloring is Per Project (and the fallback)
         self.coloring = DEFAULT_COLORING
+        self.anims: list[Animation] = []
+        self.clock = DEFAULT_CLOCK      # animation playback, for the whole set (not undone)
+        self.delay = DEFAULT_DELAY
+        self.pingpong = False
         self.palette = ""               # label of the palette the set was drawn with ("" = the default palette)
         self.path: Path | None = None
 
@@ -206,6 +251,30 @@ class CharSet:
     def tile_size(self) -> int:
         return self.tile_w * self.tile_h
 
+    # ---- animations ----
+
+    def remap_char_frames(self, fn) -> None:
+        """After chars were inserted / deleted: every char animation frame i becomes fn(i) (None drops it)."""
+        for a in self.anims:
+            if a.kind == "char":
+                a.frames = [j for j in map(fn, a.frames) if j is not None]
+
+    def remap_tile_frames(self, fn) -> None:
+        """After tiles were inserted / deleted: every tile animation frame t becomes fn(t) (None drops it)."""
+        for a in self.anims:
+            if a.kind == "tile":
+                a.frames = [j for j in map(fn, a.frames) if j is not None]
+
+    def char_anims_using(self, indices) -> list[Animation]:
+        """The char animations with a frame showing one of these chars."""
+        want = set(indices)
+        return [a for a in self.anims if a.kind == "char" and want.intersection(a.frames)]
+
+    def tile_anims_using(self, indices) -> list[Animation]:
+        """The tile animations with a frame showing one of these tiles."""
+        want = set(indices)
+        return [a for a in self.anims if a.kind == "tile" and want.intersection(a.frames)]
+
     def tiles_using(self, indices) -> list[int]:
         """The tiles that show one of these chars."""
         want = set(indices)
@@ -246,11 +315,13 @@ class CharSet:
 
     def snapshot(self) -> bytes:
         return pickle.dumps(([c.as_tuple() for c in self.chars], [t.as_tuple() for t in self.tiles],
-                             (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring))
+                             (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring,
+                             [a.as_tuple() for a in self.anims]))
 
     def restore(self, blob: bytes) -> None:
-        chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring = \
+        chars, tiles, (self.tile_w, self.tile_h), self.bg, self.mc1, self.mc2, self.color, self.coloring, anims = \
             pickle.loads(blob)
+        self.anims[:] = [Animation(name, kind, list(frames)) for name, kind, frames in anims]
         self.chars[:] = [Char(*item) for item in chars]
         self.tiles[:] = [Tile(list(cs), color) for cs, color in tiles]
 
@@ -322,6 +393,27 @@ def _selftest() -> int:
     cs.resize_tiles(2, 2)
     assert cs.tiles[0].chars == [5, 0, 0, 0]
     assert len(cs.char_bytes()) == 8 * DEFAULT_CHARS
+    # animations
+    cs = CharSet()
+    assert cs.anims == [] and (cs.clock, cs.delay, cs.pingpong) == ("ntsc", DEFAULT_DELAY, False)
+    cs.anims = [Animation("walk", "char", [0, 1, 2, 1]), Animation("boom", "tile", [3, 4])]
+    blob = cs.snapshot()
+    cs.anims[0].frames.append(9)
+    del cs.anims[1]
+    cs.restore(blob)
+    assert [a.as_tuple() for a in cs.anims] == [("walk", "char", (0, 1, 2, 1)), ("boom", "tile", (3, 4))]
+    assert Animation.from_json(cs.anims[0].to_json()).as_tuple() == cs.anims[0].as_tuple()
+    assert Animation.from_json(5) is None
+    bad = Animation.from_json({"frames": [1, -1, "x", True, 2], "type": "bogus"})
+    assert bad.as_tuple() == ("animation", "char", (1, 2))
+    assert cs.char_anims_using([2]) == [cs.anims[0]] and cs.char_anims_using([3]) == []
+    assert cs.tile_anims_using([4]) == [cs.anims[1]] and cs.tile_anims_using([0]) == []
+    cs.remap_char_frames(lambda i: None if i == 1 else i - (i > 1))
+    cs.remap_tile_frames(lambda t: t + 1 if t >= 4 else t)
+    assert cs.anims[0].frames == [0, 1] and cs.anims[1].frames == [3, 5]
+    assert abs(frame_seconds("ntsc", 0) - 1 / 60) < 1e-9 and abs(frame_seconds("pal", 50) - 1 / 25) < 1e-9
+    assert abs(frame_seconds("ntsc", 500) - frame_seconds("ntsc", MAX_DELAY)) < 1e-9
+
     print("model selftest ok")
     return 0
 

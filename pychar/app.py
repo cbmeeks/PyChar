@@ -15,6 +15,7 @@ from .history import History
 from .icons import chevron
 from .model import (COLORING_NAMES, PEN_BG, PEN_CHAR, PEN_MC1, PEN_MC2, PEN_NAMES, Char, CharSet, CharView, Tile,
                     shown_color)
+from .panels.anim_panel import AnimPanel
 from .panels.base import Panel
 from .panels.char_set_panel import CharSetPanel
 from .panels.color_panel import PEN_ORDER, ColorPanel
@@ -57,6 +58,7 @@ class App:
         self.cur = 0                        # the char in the editor (in the Tile Set view: the char of the tile
                                             # that the colors and the mode buttons act on)
         self.view = "chars"                 # the right panel's tab: "chars" (Char Set) or "tiles" (Tile Set)
+        self.workspace = "char"             # the center: "char" (the Char Editor) or "anim" (Animation Set)
         self.tile = 0                       # the current tile (when there are any)
         self.tile_slot = 0                  # the cell of the current tile the current char was picked in (a char
                                             # can fill several cells): where PETSCII's Insert and advance goes on
@@ -94,6 +96,7 @@ class App:
         self.color_panel = ColorPanel(self)
         self.editor = EditorPanel(self)
         self.char_panel = CharSetPanel(self)
+        self.anim_panel = AnimPanel(self)
         self.panels: list[Panel] = [self.color_panel, self.editor, self.char_panel]
         self.grab: Panel | None = None      # the panel a held mouse button was pressed in
         self.top_buttons = [Button("New", "new"), Button("Open", "open"), Button("Import", "import"),
@@ -167,6 +170,34 @@ class App:
         self.status = self.alert = msg
 
     # ---- views and selection ----
+
+    def set_workspace(self, ws: str) -> None:
+        """Char Editor ("char") or Animation Set ("anim") in the center."""
+        if ws == self.workspace:
+            return
+        self.workspace = ws
+        self.editor.escape()
+        if ws == "anim":
+            self.status = ("Animation Set: pick chars (or a tile) in the right panel and Add Frame;  Space plays / "
+                           "pauses, Esc stops")
+        else:
+            self.anim_panel.pause()
+            self.status = "Char Editor"
+
+    @staticmethod
+    def anim_names(anims) -> str:
+        names = [f'"{a.name}"' for a in anims]
+        return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+
+    @property
+    def last_dir(self) -> Path:
+        """The folder of the last project opened or saved (until Open / Save exist: the working folder)."""
+        return self.history.folder("project_dir", Path(os.getcwd()))
+
+    @staticmethod
+    def resolve(text: str, ext: bool = False) -> Path:
+        p = Path(os.path.expanduser(text))
+        return p if p.is_absolute() else Path(os.getcwd()) / p
 
     def set_view(self, view: str) -> None:
         """Switch the right panel's tab.  The Tile Set view opens the current tile."""
@@ -303,13 +334,14 @@ class App:
         return True
 
     def insert_chars(self, at: int, new: list[Char], done) -> None:
-        """Put chars into the set before char at; the tiles keep showing the same chars.  done() then sets the
-        current char, the status and marks the edit."""
+        """Put chars into the set before char at; the tiles and char animations keep showing the same chars.  done()
+        then sets the current char, the status and marks the edit."""
         if self.full(len(new)):
             return
         n = len(new)
         self.set.chars[at:at] = new
         self.set.remap_tile_chars(lambda i: i + n if i >= at else i)
+        self.set.remap_char_frames(lambda i: i + n if i >= at else i)
         self.clear_caches()
         done()
 
@@ -340,22 +372,29 @@ class App:
 
     def delete_selected(self, status: str = "") -> None:
         """Remove the selected chars (one undo step).  Deleting them all leaves one empty char.  When a tile uses one
-        of them the user is asked first (those cells then show char 0)."""
+        of them (those cells then show char 0) or a char animation shows one (those frames go) the user is asked
+        first."""
         if not self.chars_only("Cut" if status else "Delete"):
             return
         cs = self.set
         gone = sorted(i for i in self.selected if 0 <= i < len(cs.chars))
         if not gone:
             return
-        used = cs.tiles_using(gone)
-        if not used:
+        used, shown = cs.tiles_using(gone), cs.char_anims_using(gone)
+        if not used and not shown:
             self._delete(gone, status)
             return
         what = f"char {gone[0]}" if len(gone) == 1 else f"these {len(gone)} chars"
-        names = ", ".join(map(str, used[:8])) + (f" and {len(used) - 8} more" if len(used) > 8 else "")
-        self.confirm([f"{'Cut' if status else 'Delete'} {what}?  Tile{'s' * (len(used) != 1)} {names} "
-                      f"use{'s' * (len(used) == 1)} {'it' if len(gone) == 1 else 'them'}: those cells will show "
-                      f"char 0 instead."], lambda: self._delete(gone, status))
+        it = "it" if len(gone) == 1 else "them"
+        msg = f"{'Cut' if status else 'Delete'} {what}?"
+        if used:
+            names = ", ".join(map(str, used[:8])) + (f" and {len(used) - 8} more" if len(used) > 8 else "")
+            msg += (f"  Tile{'s' * (len(used) != 1)} {names} use{'s' * (len(used) == 1)} {it}: those cells will "
+                    f"show char 0 instead.")
+        if shown:
+            msg += (f"  Char animation{'s' * (len(shown) != 1)} {self.anim_names(shown)} show{'s' * (len(shown) == 1)}"
+                    f" {it}: those frames will be removed.")
+        self.confirm([msg], lambda: self._delete(gone, status))
 
     def _delete(self, gone: list[int], status: str = "") -> None:
         n = len(self.set.chars)
@@ -363,6 +402,7 @@ class App:
             del self.set.chars[i]
         dead = set(gone)
         self.set.remap_tile_chars(lambda i: None if i in dead else i - bisect.bisect(gone, i))
+        self.set.remap_char_frames(lambda i: None if i in dead else i - bisect.bisect(gone, i))
         if not self.set.chars:
             self.set.chars.append(Char())
         self.clear_caches()
@@ -398,6 +438,7 @@ class App:
         at = self.tile if insert and cs.tiles else len(cs.tiles)
         color = cs.tiles[self.tile].color if cs.tiles else cs.color
         cs.tiles.insert(at, Tile(chars, color))
+        cs.remap_tile_frames(lambda t: t + 1 if t >= at else t)     # tile animations keep their tiles
         self._tile_pics.clear()
         if self.view != "tiles":
             self.view = "tiles"
@@ -421,6 +462,7 @@ class App:
         cs.chars.extend(copies)
         at = self.tile + 1
         cs.tiles.insert(at, Tile(list(range(first, first + len(copies))), cs.tiles[self.tile].color))
+        cs.remap_tile_frames(lambda t: t + 1 if t >= at else t)
         self.clear_caches()
         self.tile = at
         self.focus(first)
@@ -455,11 +497,23 @@ class App:
         self.status = f"Pasted over tile {self.tile} (Ctrl+Z undoes)"
 
     def delete_tile(self) -> None:
+        """Remove the current tile (one undo step); when a tile animation shows it the user is asked first."""
         cs = self.set
         if not cs.tiles:
             return
+        shown = cs.tile_anims_using([self.tile])
+        if shown:
+            self.confirm([f"Delete tile {self.tile}?  Tile animation{'s' * (len(shown) != 1)} "
+                          f"{self.anim_names(shown)} show{'s' * (len(shown) == 1)} it: those frames will be "
+                          f"removed."], self._delete_tile)
+        else:
+            self._delete_tile()
+
+    def _delete_tile(self) -> None:
+        cs = self.set
         t = self.tile
         del cs.tiles[t]
+        cs.remap_tile_frames(lambda f: None if f == t else f - (f > t))
         self._tile_pics.clear()
         self.tile = max(0, min(t, len(cs.tiles) - 1))
         if cs.tiles:
@@ -812,7 +866,7 @@ class App:
         self.dirty = False
         self.rev += 1
         self.clear_caches()
-        for p in self.panels:
+        for p in self.panels + [self.anim_panel]:
             p.set_changed()
         self.apply_set_palette()
         self.status = status
@@ -960,7 +1014,9 @@ class App:
         self.editor.rect = pygame.Rect(self.LEFT_W + 2, self.TOP_H, W - self.LEFT_W - self.RIGHT_W - 4, body_h)
 
     def panel_at(self, pos) -> Panel | None:
-        if self.editor.fold_rect.collidepoint(pos):
+        if self.workspace == "anim" and self.anim_panel.rect.collidepoint(pos):
+            return self.anim_panel
+        if self.workspace != "anim" and self.editor.fold_rect.collidepoint(pos):
             return self.editor                      # its open folded group, over the panels around it
         for p in self.panels:
             if p.rect.collidepoint(pos):
@@ -1060,7 +1116,12 @@ class App:
         self.layout()
         for p in self.panels:
             p.draw()
-        self.editor.draw_fold()                     # may reach over the panel on the right
+        if self.workspace == "anim":                # below the editor's toolbar, in place of the grid
+            ed = self.editor.rect
+            self.anim_panel.rect = pygame.Rect(ed.x, ed.y + self.editor.tool_h - 8, ed.w, ed.h - self.editor.tool_h + 8)
+            self.anim_panel.draw()
+        else:
+            self.editor.draw_fold()                 # may reach over the panel on the right
 
         pygame.draw.rect(self.screen, BAR, (0, 0, W, self.TOP_H))
         self.text("PYCHAR", (16, 10), ACCENT, self.big)
@@ -1129,6 +1190,15 @@ class App:
                 self.paste_tile() if self.view == "tiles" else self.paste(insert=bool(shift))
             elif k == pygame.K_q:
                 self.do("exit")
+            return
+        if self.workspace == "anim":
+            if self.popup is not None and k == pygame.K_ESCAPE:
+                self.popup = None
+            elif self.anim_panel.key(e):
+                pass
+            elif k in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN, pygame.K_PAGEUP,
+                       pygame.K_PAGEDOWN, pygame.K_LEFTBRACKET, pygame.K_RIGHTBRACKET):
+                self.move_key(k, shift)             # the right panel still picks the chars / tile
             return
         if k == pygame.K_SPACE:
             self.editor.toggle_image_move()
